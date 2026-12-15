@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { newBin, newProject } from './defaults';
+import { parseProject, serializeProject } from './storage';
+import type { Project } from './types';
+
+function sample(): Project {
+  const p = newProject();
+  p.bins.push(newBin('a', { name: 'Screws', dividersX: [0.5], heightUnits: 4 }), newBin('b', { stackingLip: false }));
+  p.placements.push({ id: 'p1', binId: 'a', col: 0, row: 1, rotated: true, zUnits: 0 });
+  return p;
+}
+
+function mutate(fn: (raw: any) => void): string {
+  const raw = JSON.parse(serializeProject(sample()));
+  fn(raw);
+  return JSON.stringify(raw);
+}
+
+describe('storage', () => {
+  it('round-trips a project', () => {
+    const p = sample();
+    expect(parseProject(serializeProject(p))).toEqual(p);
+  });
+
+  it('rejects text that is not JSON', () => {
+    expect(() => parseProject('{nope')).toThrow(/Not valid JSON/);
+  });
+
+  it('rejects an unknown version', () => {
+    expect(() => parseProject(mutate((r) => (r.version = 2)))).toThrow(/version is 2/);
+  });
+
+  it('says which bin field is wrong', () => {
+    expect(() => parseProject(mutate((r) => (r.bins[1].heightUnits = 1)))).toThrow('bins[1].heightUnits must be an integer >= 2');
+    expect(() => parseProject(mutate((r) => (r.bins[0].widthUnits = 1.5)))).toThrow('bins[0].widthUnits must be an integer >= 1');
+    expect(() => parseProject(mutate((r) => (r.bins[0].wallThickness = 5)))).toThrow(/bins\[0\]\.wallThickness/);
+    expect(() => parseProject(mutate((r) => (r.bins[0].color = 'red')))).toThrow(/bins\[0\]\.color/);
+    expect(() => parseProject(mutate((r) => (r.bins[0].stackingLip = 'yes')))).toThrow(/bins\[0\]\.stackingLip/);
+  });
+
+  it('does not default missing required fields', () => {
+    expect(() => parseProject(mutate((r) => delete r.bins[0].name))).toThrow('bins[0].name must be a string');
+    expect(() => parseProject(mutate((r) => delete r.space))).toThrow('space must be an object');
+    expect(() => parseProject(mutate((r) => delete r.placements))).toThrow('placements must be an array');
+  });
+
+  it('checks dividers are ascending fractions inside (0, 1)', () => {
+    expect(() => parseProject(mutate((r) => (r.bins[0].dividersX = [0.6, 0.4])))).toThrow(/dividersX\[1\]/);
+    expect(() => parseProject(mutate((r) => (r.bins[0].dividersY = [1])))).toThrow(/dividersY\[0\]/);
+  });
+
+  it('checks space and placement fields', () => {
+    expect(() => parseProject(mutate((r) => (r.space.widthMm = 0)))).toThrow(/space\.widthMm/);
+    expect(() => parseProject(mutate((r) => (r.space.alignX = 'left')))).toThrow(/space\.alignX/);
+    expect(() => parseProject(mutate((r) => (r.placements[0].zUnits = -1)))).toThrow('placements[0].zUnits must be an integer >= 0');
+    expect(() => parseProject(mutate((r) => (r.placements[0].rotated = 1)))).toThrow(/placements\[0\]\.rotated/);
+  });
+
+  it('gives a file saved before the baseplate generator the default baseplate', () => {
+    expect(parseProject(mutate((r) => delete r.baseplate)).baseplate).toEqual({ bedMm: 256, fillLeftover: true });
+  });
+
+  it('checks baseplate fields', () => {
+    expect(parseProject(mutate((r) => (r.baseplate = { bedMm: 180, fillLeftover: false }))).baseplate).toEqual({ bedMm: 180, fillLeftover: false });
+    expect(() => parseProject(mutate((r) => (r.baseplate.bedMm = 50)))).toThrow(/baseplate\.bedMm/);
+    expect(() => parseProject(mutate((r) => (r.baseplate.fillLeftover = 'yes')))).toThrow(/baseplate\.fillLeftover/);
+  });
+
+  it('rejects duplicate ids', () => {
+    expect(() => parseProject(mutate((r) => (r.bins[1].id = 'a')))).toThrow(/bins\[1\]\.id/);
+  });
+});

@@ -1,0 +1,18 @@
+node_modules/
+dist/
+*.log
+.vite/
+
+# Private: saved layouts (the app's "Save file" downloads) and local secrets.
+*.gridfinity*.json
+.env
+.env.*
+# Downloaded models that carry slicer account and download IDs. Tests use the
+# stripped copies in test/fixtures/.
+/reference/
+
+# Personal task list, kept local.
+/TODO.md
+
+# Working status notes, kept local.
+/STATUS.md

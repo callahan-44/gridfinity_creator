@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gridfinity planner</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <h1>Gridfinity planner</h1>
+      <nav class="tabs" role="tablist">
+        <button id="tab-designer" role="tab" class="tab on">Bin designer</button>
+        <button id="tab-planner" role="tab" class="tab">Space planner</button>
+      </nav>
+      <div class="spacer"></div>
+      <div class="toolbar">
+        <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
+        <button id="btn-redo" title="Redo (Ctrl+Y)">Redo</button>
+        <button id="btn-new">New project</button>
+        <button id="btn-open">Open file</button>
+        <button id="btn-save">Save file</button>
+        <input id="file-input" type="file" accept=".json,application/json" hidden />
+      </div>
+    </header>
+    <div id="banner" class="banner" hidden></div>
+    <main>
+      <div id="view-designer" class="view designer"></div>
+      <div id="view-planner" class="view planner" hidden></div>
+    </main>
+    <div id="toasts" aria-live="polite"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

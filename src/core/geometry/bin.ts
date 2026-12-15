@@ -1,0 +1,324 @@
+// Gridfinity bin solid, built with manifold-3d.
+//
+// Every horizontal outline in a bin is the same shape: a rounded rectangle
+// inset from a grid outline (one 42 mm cell for a foot, the whole footprint
+// otherwise) whose corner radius shrinks with the inset, so all outlines of
+// one footprint share their corner centres. The foot, the stacking-lip recess
+// and the inside of the walls are each described as a list of (z, inset)
+// rings and lofted into a solid directly. That gives exact widths at the
+// profile's break heights, which hull() cannot (the foot and recess profiles
+// are not convex), and is far cheaper than unioning stacked frusta.
+import {
+  BIN_CLEARANCE,
+  CELL_CORNER_RADIUS,
+  FLOOR_TOP,
+  FOOT_CHAMFER_BOTTOM,
+  FOOT_CHAMFER_TOP,
+  FOOT_HEIGHT,
+  FOOT_VERTICAL,
+  GRID_PITCH,
+  LIP_HEIGHT,
+  SOCKET_CHAMFER_BOTTOM,
+  SOCKET_CHAMFER_TOP,
+  SOCKET_VERTICAL,
+  UNIT_HEIGHT,
+} from '../constants';
+import type { BinSpec } from '../types';
+import type { Manifold, ManifoldToplevel } from 'manifold-3d';
+
+/** Points per quarter-circle corner. 8 keeps a 1x1 bin to a few thousand triangles. */
+const CORNER_SEGMENTS = 8;
+
+/** Smallest corner radius any outline gets, so deep insets stay rounded. */
+const MIN_CORNER_RADIUS = 0.5;
+
+/** Inset of the bin's outer wall from its grid outline. */
+const OUTER_INSET = BIN_CLEARANCE / 2; // 0.25
+
+// Foot insets from its 42 mm cell outline: 0.25 at the top, 2.4 through the
+// vertical run (37.2 wide), 3.2 at the bottom (35.6 wide).
+const FOOT_INSET_TOP = OUTER_INSET;
+const FOOT_INSET_MID = FOOT_INSET_TOP + FOOT_CHAMFER_TOP;
+const FOOT_INSET_BOTTOM = FOOT_INSET_MID + FOOT_CHAMFER_BOTTOM;
+
+// Receiving profile insets: 2.85 at the floor, 2.15 through the vertical run,
+// and 0 where the top chamfer would end at 4.65 mm.
+const SOCKET_INSET_MID = SOCKET_CHAMFER_TOP;
+const SOCKET_INSET_BOTTOM = SOCKET_INSET_MID + SOCKET_CHAMFER_BOTTOM;
+const SOCKET_VERTICAL_TOP = SOCKET_CHAMFER_BOTTOM + SOCKET_VERTICAL; // 2.5
+
+/**
+ * The receiving profile reaches the bin's outer wall (inset 0.25) exactly at
+ * the lip top, which would leave a knife edge. The recess is instead capped at
+ * this inset, a 0.3 mm flat on the lip top. 0.6 is the largest value that
+ * cannot touch a stacked bin: that is the stacked foot's own inset 4.4 mm
+ * above its bottom (the foot's top chamfer runs 0.35 mm inside the recess's).
+ * 0.55 keeps 0.05 mm of clearance there.
+ */
+export const LIP_TOP_RECESS_INSET = 0.55;
+
+/** Radius of the sweep where a divider lower than the body top rises into the wall. */
+export const DIVIDER_SWEEP_RADIUS = 3;
+
+/** Below this radius the sweep is left out: it would be smaller than a printed line. */
+const MIN_DIVIDER_SWEEP = 0.4;
+
+/** Straight segments per sweep. 12 keeps the facets under 0.4 mm long. */
+const DIVIDER_SWEEP_SEGMENTS = 12;
+
+/** Overlap used where two solids are unioned or subtracted, to avoid coincident faces. */
+const OVERLAP = 0.01;
+
+export interface Outline {
+  /** Centre of the grid outline. */
+  cx: number;
+  cy: number;
+  /** Half the grid outline's size (21 per cell). */
+  hx: number;
+  hy: number;
+}
+
+export interface Ring {
+  z: number;
+  inset: number;
+}
+
+/** CCW (seen from +Z) rounded rectangle, inset from the outline. */
+function ringPoints(o: Outline, inset: number): Array<[number, number]> {
+  const r = Math.max(CELL_CORNER_RADIUS - inset, MIN_CORNER_RADIUS);
+  const ox = o.hx - inset - r;
+  const oy = o.hy - inset - r;
+  const corners: Array<[number, number]> = [
+    [ox, oy],
+    [-ox, oy],
+    [-ox, -oy],
+    [ox, -oy],
+  ];
+  const pts: Array<[number, number]> = [];
+  corners.forEach(([sx, sy], q) => {
+    for (let i = 0; i <= CORNER_SEGMENTS; i++) {
+      const a = ((q + i / CORNER_SEGMENTS) * Math.PI) / 2;
+      pts.push([o.cx + sx + r * Math.cos(a), o.cy + sy + r * Math.sin(a)]);
+    }
+  });
+  return pts;
+}
+
+/** Solid swept through the rings (bottom to top), with flat caps. */
+export function loft(wasm: ManifoldToplevel, o: Outline, rings: Ring[]): Manifold {
+  for (let k = 1; k < rings.length; k++) {
+    if (!(rings[k]!.z > rings[k - 1]!.z)) {
+      throw new Error(`loft: ring heights must strictly increase, got ${rings[k - 1]!.z} then ${rings[k]!.z}`);
+    }
+  }
+  const loops = rings.map((ring) => ringPoints(o, ring.inset));
+  const n = loops[0]!.length;
+  const k = rings.length;
+  const verts = new Float32Array((n * k + 2) * 3);
+  loops.forEach((loop, ri) => {
+    loop.forEach(([x, y], i) => verts.set([x, y, rings[ri]!.z], (ri * n + i) * 3));
+  });
+  const bottomCentre = n * k;
+  const topCentre = bottomCentre + 1;
+  verts.set([o.cx, o.cy, rings[0]!.z], bottomCentre * 3);
+  verts.set([o.cx, o.cy, rings[k - 1]!.z], topCentre * 3);
+
+  const tris: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    // Caps: rounded rectangles are convex, so a centre fan is valid.
+    tris.push(bottomCentre, j, i);
+    tris.push(topCentre, (k - 1) * n + i, (k - 1) * n + j);
+    for (let ri = 0; ri + 1 < k; ri++) {
+      const a0 = ri * n + i;
+      const a1 = ri * n + j;
+      const b0 = a0 + n;
+      const b1 = a1 + n;
+      tris.push(a0, a1, b1, a0, b1, b0);
+    }
+  }
+  const mesh = new wasm.Mesh({ numProp: 3, vertProperties: verts, triVerts: new Uint32Array(tris) });
+  return new wasm.Manifold(mesh);
+}
+
+/** Height of the body top (foot bottom to body top, lip excluded). */
+export function bodyTop(spec: BinSpec): number {
+  return spec.heightUnits * UNIT_HEIGHT;
+}
+
+/** Overall height including the lip. */
+export function overallHeight(spec: BinSpec): number {
+  return bodyTop(spec) + (spec.stackingLip ? LIP_HEIGHT : 0);
+}
+
+/**
+ * Builds the bin. The caller owns the returned Manifold and must delete() it.
+ * Assumes the spec has been validated.
+ */
+export function buildBinManifold(wasm: ManifoldToplevel, spec: BinSpec): Manifold {
+  const { Manifold } = wasm;
+  const temps: Array<{ delete(): void }> = [];
+  const keep = <T extends { delete(): void }>(m: T): T => {
+    temps.push(m);
+    return m;
+  };
+
+  try {
+    const footprint: Outline = {
+      cx: 0,
+      cy: 0,
+      hx: (spec.widthUnits * GRID_PITCH) / 2,
+      hy: (spec.depthUnits * GRID_PITCH) / 2,
+    };
+    const top = bodyTop(spec);
+    const overall = overallHeight(spec);
+    const t = spec.wallThickness;
+    const wallInset = OUTER_INSET + t;
+
+    const outer = keep(
+      loft(wasm, footprint, [
+        { z: FOOT_HEIGHT, inset: OUTER_INSET },
+        { z: overall, inset: OUTER_INSET },
+      ]),
+    );
+
+    let cavityParts: Manifold[];
+    if (!spec.stackingLip) {
+      cavityParts = [
+        keep(
+          loft(wasm, footprint, [
+            { z: FLOOR_TOP, inset: wallInset },
+            { z: overall + 1, inset: wallInset },
+          ]),
+        ),
+      ];
+    } else {
+      // The lip is 2.6 mm thick at its base, thicker than the wall. The wall's
+      // inside slopes in at 45 degrees to meet the recess floor edge, so the
+      // lip prints without supports. At the maximum wall thickness there is
+      // no slope and the wall runs straight up.
+      const slopeRun = SOCKET_INSET_BOTTOM - wallInset;
+      const below: Ring[] = [{ z: FLOOR_TOP, inset: wallInset }];
+      if (slopeRun > 1e-6) below.push({ z: top - slopeRun, inset: wallInset });
+      below.push({ z: top, inset: SOCKET_INSET_BOTTOM });
+
+      // Receiving profile above the body top, measured from it. Its bottom
+      // chamfer is extended OVERLAP below the body top (narrowing as it goes
+      // down), so it overlaps the cavity below instead of meeting it in a
+      // coincident face, without widening the cavity there.
+      const capHeight = SOCKET_VERTICAL_TOP + (SOCKET_INSET_MID - LIP_TOP_RECESS_INSET);
+      const recess: Ring[] = [
+        { z: top - OVERLAP, inset: SOCKET_INSET_BOTTOM + OVERLAP },
+        { z: top, inset: SOCKET_INSET_BOTTOM },
+        { z: top + SOCKET_CHAMFER_BOTTOM, inset: SOCKET_INSET_MID },
+        { z: top + SOCKET_VERTICAL_TOP, inset: SOCKET_INSET_MID },
+        { z: top + capHeight, inset: LIP_TOP_RECESS_INSET },
+        { z: overall + 1, inset: LIP_TOP_RECESS_INSET },
+      ];
+      cavityParts = [keep(loft(wasm, footprint, below)), keep(loft(wasm, footprint, recess))];
+    }
+    const cavity = keep(Manifold.union(cavityParts));
+    const shell = keep(outer.subtract(cavity));
+
+    const parts: Manifold[] = [shell];
+
+    // Feet, one per cell. Each runs OVERLAP into the body above 4.75 mm so the
+    // union does not rely on exactly coincident faces.
+    for (let ix = 0; ix < spec.widthUnits; ix++) {
+      for (let iy = 0; iy < spec.depthUnits; iy++) {
+        const cell: Outline = {
+          cx: (ix - (spec.widthUnits - 1) / 2) * GRID_PITCH,
+          cy: (iy - (spec.depthUnits - 1) / 2) * GRID_PITCH,
+          hx: GRID_PITCH / 2,
+          hy: GRID_PITCH / 2,
+        };
+        parts.push(
+          keep(
+            loft(wasm, cell, [
+              { z: 0, inset: FOOT_INSET_BOTTOM },
+              { z: FOOT_CHAMFER_BOTTOM, inset: FOOT_INSET_MID },
+              { z: FOOT_CHAMFER_BOTTOM + FOOT_VERTICAL, inset: FOOT_INSET_MID },
+              { z: FOOT_HEIGHT, inset: FOOT_INSET_TOP },
+              { z: FOOT_HEIGHT + OVERLAP, inset: FOOT_INSET_TOP },
+            ]),
+          ),
+        );
+      }
+    }
+
+    const dividers = buildDividers(wasm, spec, footprint, keep);
+    if (dividers) {
+      // Clip to the outer wall so a divider near a rounded corner cannot poke
+      // through it.
+      parts.push(keep(dividers.intersect(outer)));
+    }
+
+    return Manifold.union(parts);
+  } finally {
+    for (const m of temps) m.delete();
+  }
+}
+
+function buildDividers(
+  wasm: ManifoldToplevel,
+  spec: BinSpec,
+  footprint: Outline,
+  keep: <T extends { delete(): void }>(m: T) => T,
+): Manifold | undefined {
+  if (spec.dividersX.length === 0 && spec.dividersY.length === 0) return undefined;
+  const { Manifold } = wasm;
+  const t = spec.wallThickness;
+  const wallInset = OUTER_INSET + t;
+  const innerW = 2 * (footprint.hx - wallInset);
+  const innerD = 2 * (footprint.hy - wallInset);
+  // Dividers start below the floor top so they fuse with the floor, and stop
+  // at the body top at most, so they can never reach into the lip recess.
+  const zBottom = FLOOR_TOP - 1;
+  const zTop = FLOOR_TOP + spec.dividerHeightRatio * (bodyTop(spec) - FLOOR_TOP);
+  // A divider lower than the body top would meet the wall in a sharp inside
+  // corner. Its top instead sweeps up into the wall in a quarter circle, which
+  // looks finished, is easier to wipe out, and braces the divider's ends. The
+  // sweep stays below the body top so it never reaches into the lip recess.
+  const headroom = bodyTop(spec) - zTop;
+  // The radius is far smaller than half of even a 1x1 bin's inside, so the two ends never meet.
+  const sweepRadius = Math.min(DIVIDER_SWEEP_RADIUS, headroom);
+  const r = sweepRadius >= MIN_DIVIDER_SWEEP ? sweepRadius : 0;
+
+  /**
+   * A divider running along X, centred on the origin: its side view (length
+   * by height) extruded to the wall thickness. It spans the full footprint
+   * and is clipped to the outer wall by the caller, so it always meets the
+   * walls whatever their shape.
+   */
+  const wall = (outerHalf: number, innerLength: number): Manifold => {
+    const w = innerLength / 2;
+    // Counter-clockwise outline in (along, up).
+    const outline: Array<[number, number]> = [[-outerHalf, zBottom], [outerHalf, zBottom], [outerHalf, zTop + r]];
+    if (r > 0) {
+      // Right end: down the arc from the wall face to the divider top; left end: back up.
+      for (let i = 0; i <= DIVIDER_SWEEP_SEGMENTS; i++) {
+        const a = (-i / DIVIDER_SWEEP_SEGMENTS) * (Math.PI / 2);
+        outline.push([w - r + r * Math.cos(a), zTop + r + r * Math.sin(a)]);
+      }
+      for (let i = 0; i <= DIVIDER_SWEEP_SEGMENTS; i++) {
+        const a = -Math.PI / 2 - (i / DIVIDER_SWEEP_SEGMENTS) * (Math.PI / 2);
+        outline.push([-w + r + r * Math.cos(a), zTop + r + r * Math.sin(a)]);
+      }
+    }
+    outline.push([-outerHalf, zTop + r]);
+    // Extruded along Z about the origin, then stood up: the outline's "up" becomes Z.
+    const flat = keep(Manifold.extrude([outline], t, 0, 0, 1, true));
+    return keep(flat.rotate([90, 0, 0]));
+  };
+
+  const walls: Manifold[] = [];
+  for (const f of spec.dividersX) {
+    const x = -innerW / 2 + f * innerW;
+    walls.push(keep(keep(wall(footprint.hy, innerD).rotate([0, 0, 90])).translate(x, 0, 0)));
+  }
+  for (const f of spec.dividersY) {
+    const y = -innerD / 2 + f * innerD;
+    walls.push(keep(wall(footprint.hx, innerW).translate(0, y, 0)));
+  }
+  return keep(Manifold.union(walls));
+}

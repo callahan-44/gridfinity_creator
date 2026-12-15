@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "space": { "name": "Test tray", "widthMm": 180, "depthMm": 100, "heightMm": 80, "seatHeightMm": 0, "alignX": "center", "alignY": "center" },
+  "baseplate": { "bedMm": 256, "fillLeftover": true },
+  "bins": [
+    { "id": "small", "name": "Small", "widthUnits": 1, "depthUnits": 1, "heightUnits": 3, "stackingLip": true, "wallThickness": 1.2, "dividersX": [], "dividersY": [], "dividerHeightRatio": 1, "color": "#4f9d69" },
+    { "id": "divided", "name": "Divided", "widthUnits": 2, "depthUnits": 2, "heightUnits": 4, "stackingLip": true, "wallThickness": 1.2, "dividersX": [0.5], "dividersY": [], "dividerHeightRatio": 0.6, "color": "#3f7fbf" }
+  ],
+  "placements": [
+    { "id": "p1", "binId": "divided", "col": 0, "row": 0, "rotated": false, "zUnits": 0 },
+    { "id": "p2", "binId": "small", "col": 2, "row": 0, "rotated": false, "zUnits": 0 },
+    { "id": "p3", "binId": "small", "col": 2, "row": 0, "rotated": false, "zUnits": 3 }
+  ]
+}
