@@ -66,6 +66,21 @@ describe('storage', () => {
     expect(() => parseProject(mutate((r) => (r.baseplate.fillLeftover = 'yes')))).toThrow(/baseplate\.fillLeftover/);
   });
 
+  it('round-trips a scallop and gives a bin without one flat tops', () => {
+    const scalloped = mutate((r) => (r.bins[0].dividerScallop = { startDepthRatio: 0.1, middleDepthRatio: 0.5 }));
+    expect(parseProject(scalloped).bins[0]!.dividerScallop).toEqual({ startDepthRatio: 0.1, middleDepthRatio: 0.5 });
+    expect('dividerScallop' in parseProject(mutate(() => {})).bins[0]!).toBe(false);
+  });
+
+  it('checks scallop depths', () => {
+    const scallop = (s: unknown) => mutate((r) => (r.bins[0].dividerScallop = s));
+    expect(() => parseProject(scallop({ startDepthRatio: -0.1, middleDepthRatio: 0.5 }))).toThrow(/dividerScallop\.startDepthRatio/);
+    expect(() => parseProject(scallop({ startDepthRatio: 0.1, middleDepthRatio: 0.95 }))).toThrow(/dividerScallop\.middleDepthRatio/);
+    expect(() => parseProject(scallop({ startDepthRatio: 0.5, middleDepthRatio: 0.2 }))).toThrow(/middleDepthRatio must not be less than startDepthRatio/);
+    expect(() => parseProject(scallop({ startDepthRatio: 0.1 }))).toThrow(/dividerScallop\.middleDepthRatio/);
+    expect(() => parseProject(scallop(5))).toThrow(/dividerScallop must be an object/);
+  });
+
   it('rejects duplicate ids', () => {
     expect(() => parseProject(mutate((r) => (r.bins[1].id = 'a')))).toThrow(/bins\[1\]\.id/);
   });

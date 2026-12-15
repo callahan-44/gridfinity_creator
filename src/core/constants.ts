@@ -42,6 +42,9 @@ export const LIP_HEIGHT = 4.4;
 /** Top of the solid floor, measured from the foot bottom. Bins shorter than 2U have no usable interior. */
 export const FLOOR_TOP = 7;
 
+/** A scallop never cuts away more than this share of a divider, so something is left to divide with. */
+export const MAX_SCALLOP_DEPTH_RATIO = 0.9;
+
 export const MIN_HEIGHT_UNITS = 2;
 export const DEFAULT_WALL_THICKNESS = 1.2;
 export const MIN_WALL_THICKNESS = 0.8;

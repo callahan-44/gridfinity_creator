@@ -21,7 +21,7 @@ Runs locally in the browser; nothing is uploaded.
 
 ![Bin designer: a 3x3 organizer with six compartments and its inside and outside measurements](docs/screenshots/bin-designer.png)
 
-Dividers set lower than the walls sweep up into them with a rounded join.
+Dividers set lower than the walls sweep up into them with a rounded join. Tick **Scoop the divider tops (scallop)** to dip each divider along a smooth curve, deepest in the middle for easy access; set its depth at the walls and in the middle as a percentage of the divider height.
 
 ## Install
 

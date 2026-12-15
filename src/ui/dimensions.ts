@@ -84,7 +84,9 @@ export function buildDimensions(bin: BinSpec): THREE.Group {
     // Under a lip the wall leans inward for its last stretch; stay below that.
     const lean = bin.stackingLip ? Math.max(0, SOCKET_CHAMFER_BOTTOM + SOCKET_CHAMFER_TOP - BIN_CLEARANCE / 2 - bin.wallThickness) : 0;
     const dividerTop = FLOOR_TOP + bin.dividerHeightRatio * (bodyTop - FLOOR_TOP);
-    const z = Math.min(dividerTop, bodyTop - lean);
+    // A scallop dips the divider's top; its lowest point is in the middle.
+    const dividerLow = dividerTop - (bin.dividerScallop?.middleDepthRatio ?? 0) * (dividerTop - FLOOR_TOP);
+    const z = Math.min(dividerLow, bodyTop - lean);
     const tick = Math.min(2.5, (z - FLOOR_TOP) / 2);
     const span = (a: Point, b: Point, text: string) => {
       segments[INSIDE]!.push(...a, ...b, a[0], a[1], a[2] - tick, a[0], a[1], a[2] + tick, b[0], b[1], b[2] - tick, b[0], b[1], b[2] + tick);

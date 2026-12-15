@@ -6,7 +6,7 @@ import { toGeometry } from './view3d';
 /** Only fields that change the shape; name, colour and id must not trigger a rebuild. */
 export function geometryKey(b: BinSpec): string {
   if (b.imported) return `imported:${b.imported.meshId}`; // the triangles are fixed; unit edits only change how it is planned
-  return JSON.stringify([b.widthUnits, b.depthUnits, b.heightUnits, b.stackingLip, b.wallThickness, b.dividersX, b.dividersY, b.dividerHeightRatio]);
+  return JSON.stringify([b.widthUnits, b.depthUnits, b.heightUnits, b.stackingLip, b.wallThickness, b.dividersX, b.dividersY, b.dividerHeightRatio, b.dividerScallop ?? null]);
 }
 
 const cache = new Map<string, Promise<THREE.BufferGeometry>>();

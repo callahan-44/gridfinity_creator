@@ -1,4 +1,4 @@
-import { MAX_WALL_THICKNESS, MIN_HEIGHT_UNITS, MIN_WALL_THICKNESS } from '../constants';
+import { MAX_SCALLOP_DEPTH_RATIO, MAX_WALL_THICKNESS, MIN_HEIGHT_UNITS, MIN_WALL_THICKNESS } from '../constants';
 import type { BinSpec } from '../types';
 
 /** Throws an Error naming the bad field if the spec cannot be built. */
@@ -37,5 +37,15 @@ export function validateBinSpec(spec: BinSpec): void {
   const r = spec.dividerHeightRatio;
   if (!Number.isFinite(r) || r <= 0 || r > 1) {
     throw new Error(`${where}: dividerHeightRatio must be greater than 0 and at most 1, got ${r}`);
+  }
+  const scallop = spec.dividerScallop;
+  if (scallop !== undefined) {
+    const { startDepthRatio: s, middleDepthRatio: m } = scallop;
+    if (!Number.isFinite(s) || !Number.isFinite(m) || s < 0 || m > MAX_SCALLOP_DEPTH_RATIO) {
+      throw new Error(`${where}: dividerScallop depths must be between 0 and ${MAX_SCALLOP_DEPTH_RATIO}, got ${s} and ${m}`);
+    }
+    if (m < s) {
+      throw new Error(`${where}: dividerScallop middleDepthRatio (${m}) must not be less than startDepthRatio (${s}), or the dip would be deepest at the walls`);
+    }
   }
 }

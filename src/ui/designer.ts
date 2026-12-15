@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildBinMesh } from '../core/geometry';
 import { newBin } from '../core/defaults';
 import { interiorSize, placementsLostWithBin } from '../core/layout';
-import { BIN_CLEARANCE, GRID_PITCH, LIP_HEIGHT, MAX_WALL_THICKNESS, MIN_HEIGHT_UNITS, MIN_WALL_THICKNESS, UNIT_HEIGHT } from '../core/constants';
+import { BIN_CLEARANCE, GRID_PITCH, LIP_HEIGHT, MAX_SCALLOP_DEPTH_RATIO, MAX_WALL_THICKNESS, MIN_HEIGHT_UNITS, MIN_WALL_THICKNESS, UNIT_HEIGHT } from '../core/constants';
 import type { BinSpec } from '../core/types';
 import { clear, h, numberField, setChecked, setValue, type NumberField } from './dom';
 import { exportBin } from './exporter';
@@ -28,12 +28,13 @@ export function createDesigner(root: HTMLElement): { setActive(active: boolean):
   let mesh: THREE.Mesh | null = null;
 
   const current = (): BinSpec | undefined => getProject().bins.find((b) => b.id === selectedId);
-  const change = (key: string, fn: (b: BinSpec) => void) => {
+  /** Typing in one field merges into one undo step; pass coalesce = false for a one-off choice such as a tick box. */
+  const change = (key: string, fn: (b: BinSpec) => void, coalesce = true) => {
     const id = selectedId;
     edit((p) => {
       const b = p.bins.find((x) => x.id === id);
       if (b) fn(b);
-    }, `bin:${id}:${key}`);
+    }, coalesce ? `bin:${id}:${key}` : undefined);
   };
 
   // ---- list ----
@@ -93,6 +94,26 @@ export function createDesigner(root: HTMLElement): { setActive(active: boolean):
   const divX = h('div', { class: 'dividers' });
   const divY = h('div', { class: 'dividers' });
   const divH = numberField('Divider height', { min: 10, max: 100, step: 1, unit: '% of interior' }, (v) => change('divh', (b) => (b.dividerHeightRatio = v / 100)));
+  // Both depths are % of the divider's height. The middle is never shallower than the
+  // walls. A value that would break that is flagged and ignored, like the divider
+  // positions: rewriting the other field on every keystroke would wreck it while
+  // typing (the 5 on the way to 50 would drag the other field down to 5).
+  const scallopMax = MAX_SCALLOP_DEPTH_RATIO * 100;
+  const EPS = 1e-6;
+  const scallopOn = h('input', { type: 'checkbox', onChange: () => change('scallop', (b) => {
+    if (scallopOn.checked) b.dividerScallop = { startDepthRatio: 0.1, middleDepthRatio: 0.4 };
+    else delete b.dividerScallop;
+  }, false) });
+  const scallopStart = numberField('Depth at the walls',
+    { min: 0, max: scallopMax, step: 1, unit: '% of divider', check: (v) => v <= (current()?.dividerScallop?.middleDepthRatio ?? 1) * 100 + EPS },
+    (v) => change('scallopStart', (b) => { if (b.dividerScallop) b.dividerScallop.startDepthRatio = v / 100; }));
+  const scallopMiddle = numberField('Depth in the middle',
+    { min: 0, max: scallopMax, step: 1, unit: '% of divider', check: (v) => v >= (current()?.dividerScallop?.startDepthRatio ?? 0) * 100 - EPS },
+    (v) => change('scallopMiddle', (b) => { if (b.dividerScallop) b.dividerScallop.middleDepthRatio = v / 100; }));
+  const scallopFields = h('div', {},
+    h('div', { class: 'grid2' }, scallopStart.el, scallopMiddle.el),
+    h('p', { class: 'hint-text' }, 'Each divider top dips along a smooth curve, deepest in the middle where a hand reaches in, and curves up into the walls. The middle cannot be shallower than the walls: if a box turns red, change the other depth first.'));
+  const scallopBlock = h('div', {}, h('label', { class: 'check' }, scallopOn, ' Scoop the divider tops (scallop)'), scallopFields);
   const facts = h('p', { class: 'facts' });
 
   // A number field restores its remembered value when focus leaves, so the
@@ -125,7 +146,7 @@ export function createDesigner(root: HTMLElement): { setActive(active: boolean):
     h('div', { class: 'grid2' }, cols.el, rows.el),
     h('div', { class: 'sub' }, 'Column dividers, % across the width'), divX,
     h('div', { class: 'sub' }, 'Row dividers, % along the depth'), divY,
-    divH.el);
+    divH.el, scallopBlock);
 
   const exportRow = h('div', { class: 'row' },
     h('button', { class: 'primary', onClick: () => { const b = current(); if (b) void exportBin(b, '3mf'); } }, 'Export 3MF'),
@@ -264,6 +285,13 @@ export function createDesigner(root: HTMLElement): { setActive(active: boolean):
     syncDividers(divX, b.dividersX, 'dividersX');
     syncDividers(divY, b.dividersY, 'dividersY');
     divH.set(b.dividerHeightRatio * 100);
+    setChecked(scallopOn, !!b.dividerScallop);
+    scallopFields.hidden = !b.dividerScallop;
+    scallopBlock.hidden = b.dividersX.length + b.dividersY.length === 0;
+    if (b.dividerScallop) {
+      scallopStart.set(b.dividerScallop.startDepthRatio * 100);
+      scallopMiddle.set(b.dividerScallop.middleDepthRatio * 100);
+    }
     const ow = b.widthUnits * GRID_PITCH - BIN_CLEARANCE;
     const od = b.depthUnits * GRID_PITCH - BIN_CLEARANCE;
     const oh = b.heightUnits * UNIT_HEIGHT + (b.stackingLip ? LIP_HEIGHT : 0);

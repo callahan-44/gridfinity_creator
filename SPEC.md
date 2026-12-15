@@ -14,8 +14,12 @@ and shows how they fit and stack in a configured space such as the vanity drawer
    lip on or off, wall thickness, compartments made by dividers at equal or
    uneven positions, divider height. A divider lower than the body top
    sweeps up into the wall at each end in a 3 mm quarter circle (smaller
-   when there is less room above it). *As built. Not built: rounded divider
-   top edges, and fillets where dividers cross or meet the floor.*
+   when there is less room above it). An optional scallop dips each divider
+   top along a parabola, deepest in the middle: its depth at the walls and in
+   the middle are set as a percentage of the divider's height (up to 90%, the
+   middle never shallower than the walls), and the rounded join blends the
+   curve into the wall. *As built. Not built: rounded divider top edges, and
+   fillets where dividers cross or meet the floor.*
 4. **Export** each bin as 3MF and STL for Bambu Studio. *As built.*
 5. **Space planner.** A space is width x depth x height in mm plus the seat
    height (how far above the floor a seated bin's feet sit). The app derives

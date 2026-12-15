@@ -5,7 +5,7 @@ import { FLOOR_TOP, GRID_PITCH, UNIT_HEIGHT } from '../constants';
 import { newBin } from '../defaults';
 import { interiorSize } from '../layout';
 import type { BinSpec, MeshData } from '../types';
-import { buildBinManifold } from './bin';
+import { buildBinManifold, dividerTopProfile } from './bin';
 import { buildBinMesh, exportBin3mf, exportBinStl } from './index';
 import { getKernel } from './kernel';
 
@@ -332,7 +332,118 @@ describe('dividers', () => {
     });
   });
 
+  describe('scallop', () => {
+    // 2x2x5U without a lip: the divider rises from the floor top at 7 mm to 35 mm, 28 mm.
+    // A 10% / 50% scallop puts the dip at 32.2 mm at the walls and 21 mm in the middle.
+    const dip = { startDepthRatio: 0.1, middleDepthRatio: 0.5 };
+    const scalloped: Partial<BinSpec> = { ...base, dividersX: [0.5], dividerScallop: dip };
+    const w = 40.55; // half the clear length between the walls
+
+    it('follows a parabola from the walls down to the middle', () => {
+      withSolids((make) => {
+        const m = make(spec(scalloped));
+        // Top of the divider at the middle, a quarter of the way out, and 4.5 mm short of a wall.
+        for (const [y, top] of [[0, 21], [w / 2, 21 + 11.2 / 4], [-(w - 4.5), 21 + 11.2 * ((w - 4.5) / w) ** 2]] as const) {
+          expect(inside(m, top - 0.1, 0, y), `material just below the dip at y = ${y}`).toBe(true);
+          expect(inside(m, top + 0.1, 0, y), `nothing just above the dip at y = ${y}`).toBe(false);
+        }
+        expect(m.genus()).toBe(0);
+      });
+    });
+
+    it('rises into the wall with a rounded join, and stays only as thick as the divider', () => {
+      withSolids((make) => {
+        const m = make(spec(scalloped));
+        for (const side of [1, -1]) {
+          // At the wall the parabola is 32.2 mm high; the join lifts the edge to about 33.3 mm there.
+          expect(inside(m, 32.4, 0, side * (w - 0.1))).toBe(true); // above the parabola, so only the join can be here
+          expect(inside(m, 33.6, 0, side * (w - 0.1))).toBe(false); // but not beyond the join's top
+          expect(inside(m, 32.4, 0, side * (w - 4))).toBe(false); // and clear of it a little further in
+          expect(inside(m, 32.4, 1, side * (w - 0.1))).toBe(false); // only as thick as the divider
+        }
+      });
+    });
+
+    it('never reaches above the body top into the lip recess, even lowered and joined to the walls', () => {
+      withSolids((make) => {
+        const m = make(spec({ ...base, stackingLip: true, dividersX: [0.5], dividerHeightRatio: 0.95, dividerScallop: { startDepthRatio: 0.02, middleDepthRatio: 0.5 } }));
+        for (const y of [0, 20, 38, -38]) expect(inside(m, 35.05, 0, y), `recess at y = ${y}`).toBe(false);
+        expect(inside(m, 31, 0, 38), 'the divider is there below its dip').toBe(true);
+      });
+    });
+
+    it('applies to dividers running along X too', () => {
+      withSolids((make) => {
+        const m = make(spec({ ...base, dividersY: [0.5], dividerScallop: dip }));
+        expect(inside(m, 20.9, 0, 0)).toBe(true);
+        expect(inside(m, 21.1, 0, 0)).toBe(false);
+        expect(inside(m, 21.1, 20, 0)).toBe(true); // 20 mm out the top is already at 23.7 mm
+      });
+    });
+
+    it('measures depth from the lowered divider top, not from the body top', () => {
+      withSolids((make) => {
+        // Divider top at 50%: 21 mm. Middle dip 50% of the 14 mm divider: 14 mm.
+        const m = make(spec({ ...base, dividersX: [0.5], dividerHeightRatio: 0.5, dividerScallop: { startDepthRatio: 0, middleDepthRatio: 0.5 } }));
+        expect(inside(m, 13.9, 0, 0)).toBe(true);
+        expect(inside(m, 14.1, 0, 0)).toBe(false);
+      });
+    });
+  });
+
+  describe('divider top profile', () => {
+    const turn = (p: Array<[number, number]>, i: number) => {
+      const a = Math.atan2(p[i]![1] - p[i - 1]![1], p[i]![0] - p[i - 1]![0]);
+      const b = Math.atan2(p[i + 1]![1] - p[i]![1], p[i + 1]![0] - p[i]![0]);
+      return Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+    };
+
+    it('without a dip is a flat top whose ends sweep up a full 3 mm into the walls', () => {
+      const p = dividerTopProfile(40, 21, 21, 35);
+      expect(p[0]).toEqual([-40, 24]);
+      expect(p[p.length - 1]).toEqual([40, 24]);
+      expect(Math.max(...p.map(([, y]) => y))).toBeCloseTo(24, 9);
+      expect(p.some(([x, y]) => Math.abs(x) < 36 && Math.abs(y - 21) > 1e-9)).toBe(false);
+    });
+
+    it('is mirrored, lowest in the middle, and rising all the way to each wall', () => {
+      const p = dividerTopProfile(40.55, 32.2, 21, 35);
+      const n = p.length;
+      for (let i = 0; i < n; i++) {
+        expect(p[i]![0]).toBeCloseTo(-p[n - 1 - i]![0], 9);
+        expect(p[i]![1]).toBeCloseTo(p[n - 1 - i]![1], 9);
+      }
+      const mid = p.findIndex(([x]) => Math.abs(x) < 1e-9);
+      expect(p[mid]![1]).toBeCloseTo(21, 9);
+      for (let i = mid + 1; i < n; i++) expect(p[i]![1]).toBeGreaterThan(p[i - 1]![1]);
+    });
+
+    it('has no corner: the arc is tangent to the parabola and arrives at the wall straight up', () => {
+      for (const [wallTop, middleTop] of [[32.2, 21], [30, 12], [20, 20], [34, 8]] as const) {
+        const p = dividerTopProfile(40.55, wallTop, middleTop, 35);
+        // Neighbouring segments never turn more than the arc's own 7.5 degree step.
+        for (let i = 1; i < p.length - 1; i++) expect(turn(p, i), `turn at point ${i} for ${wallTop}/${middleTop}`).toBeLessThan((9 * Math.PI) / 180);
+        const [x1, y1] = p[p.length - 2]!;
+        const [x2, y2] = p[p.length - 1]!;
+        expect(Math.atan2(y2 - y1, x2 - x1)).toBeGreaterThan((80 * Math.PI) / 180);
+        expect(x2).toBeCloseTo(40.55, 9);
+      }
+    });
+
+    it('never rises above the ceiling, and shrinks or drops the join when there is little room', () => {
+      for (const [wallTop, middleTop] of [[34.9, 20], [34.7, 34.7], [32, 10], [35, 10], [30, 30]] as const) {
+        const p = dividerTopProfile(40.55, wallTop, middleTop, 35);
+        expect(Math.max(...p.map(([, y]) => y))).toBeLessThanOrEqual(35 + 1e-9);
+      }
+      expect(dividerTopProfile(40, 34.9, 34.9, 35)[0]).toEqual([-40, 34.9]); // 0.1 mm of room: no join
+      expect(dividerTopProfile(40, 34, 34, 35)[0]![1]).toBeCloseTo(35, 9); // 1 mm of room: a 1 mm join
+    });
+  });
+
   const swept: Array<[string, Partial<BinSpec>]> = [
+    ['1x1x3U, scalloped with the deepest dip, crossing dividers', { widthUnits: 1, depthUnits: 1, heightUnits: 3, wallThickness: 0.8, dividersX: [0.5], dividersY: [0.5], dividerScallop: { startDepthRatio: 0.9, middleDepthRatio: 0.9 } }],
+    ['2x2x5U, gentle scallop, no lip', { widthUnits: 2, depthUnits: 2, heightUnits: 5, stackingLip: false, dividersX: [0.25, 0.5, 0.75], dividersY: [0.5], dividerScallop: { startDepthRatio: 0, middleDepthRatio: 0.4 } }],
+    ['3x2x6U, scallop under a lowered divider top, thickest walls', { widthUnits: 3, depthUnits: 2, heightUnits: 6, wallThickness: 2.6, dividersX: [0.02, 0.5], dividersY: [0.5], dividerHeightRatio: 0.7, dividerScallop: { startDepthRatio: 0.1, middleDepthRatio: 0.6 } }],
     ['1x1x3U, thin walls, crossing dividers', { widthUnits: 1, depthUnits: 1, heightUnits: 3, wallThickness: 0.8, dividersX: [0.5], dividersY: [0.5], dividerHeightRatio: 0.5 }],
     ['2x1x4U, thickest walls, dividers beside the corners', { widthUnits: 2, depthUnits: 1, heightUnits: 4, wallThickness: 2.6, dividersX: [0.02, 0.98], dividersY: [0.02], dividerHeightRatio: 0.9 }],
     ['3x2x6U, no lip, low dividers', { widthUnits: 3, depthUnits: 2, heightUnits: 6, stackingLip: false, dividersX: [0.3, 0.7], dividersY: [0.5], dividerHeightRatio: 0.1 }],
@@ -411,6 +522,8 @@ describe('input validation', () => {
     ['NaN wall', { wallThickness: NaN }, /wallThickness/],
     ['divider at 0', { dividersX: [0] }, /dividersX/],
     ['divider at 1', { dividersY: [1] }, /dividersY/],
+    ['scallop deeper than 90%', { dividerScallop: { startDepthRatio: 0, middleDepthRatio: 0.95 } }, /dividerScallop/],
+    ['scallop deepest at the walls', { dividerScallop: { startDepthRatio: 0.5, middleDepthRatio: 0.2 } }, /dividerScallop/],
     ['zero divider height', { dividerHeightRatio: 0 }, /dividerHeightRatio/],
     ['divider height above 1', { dividerHeightRatio: 1.1 }, /dividerHeightRatio/],
   ];

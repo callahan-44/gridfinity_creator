@@ -60,6 +60,9 @@ export const LIP_TOP_RECESS_INSET = 0.55;
 /** Radius of the sweep where a divider lower than the body top rises into the wall. */
 export const DIVIDER_SWEEP_RADIUS = 3;
 
+/** Straight segments along the parabola of a scallop. Even for the tallest bin and deepest dip the facets stay within 0.2 mm of the curve. */
+const SCALLOP_SEGMENTS = 24;
+
 /** Below this radius the sweep is left out: it would be smaller than a printed line. */
 const MIN_DIVIDER_SWEEP = 0.4;
 
@@ -259,6 +262,62 @@ export function buildBinManifold(wasm: ManifoldToplevel, spec: BinSpec): Manifol
   }
 }
 
+/**
+ * Side view of a divider's top edge from the left wall to the right wall, as
+ * (along, up) points. `half` is half the clear length between the walls,
+ * `wallTop` the height of the edge where it meets a wall and `middleTop`
+ * its height halfway along (not above wallTop). In between the edge is a
+ * parabola. Where it meets each wall it is blended in with a circular arc of
+ * radius DIVIDER_SWEEP_RADIUS that is tangent to both the wall and the
+ * parabola, so there is no sharp inside corner. The arc makes the edge rise
+ * above wallTop by at most its radius; it is made smaller, or left out, so
+ * that the edge never rises above `ceiling`.
+ */
+export function dividerTopProfile(half: number, wallTop: number, middleTop: number, ceiling: number): Array<[number, number]> {
+  const rise = wallTop - middleTop; // how far the edge climbs from the middle to the wall
+  const k = rise / (half * half);
+  const z = (s: number) => middleTop + k * s * s;
+  const slope = (s: number) => 2 * k * s;
+  // The radius is far smaller than half of even a 1x1 bin's inside, so the two ends never meet.
+  const room = Math.min(DIVIDER_SWEEP_RADIUS, ceiling - wallTop);
+  const r = room >= MIN_DIVIDER_SWEEP ? room : 0;
+
+  // Where the arc leaves the parabola: the point whose normal, extended by r,
+  // lands r short of the wall. The left side of the equation grows steadily
+  // with s, so bisection finds it.
+  let u = half;
+  let arcStart = 0;
+  let centre: [number, number] = [0, 0];
+  if (r > 0) {
+    const reach = (s: number) => s - (r * slope(s)) / Math.hypot(1, slope(s)) - (half - r);
+    let lo = 0;
+    let hi = half;
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2;
+      if (reach(mid) < 0) lo = mid;
+      else hi = mid;
+    }
+    u = (lo + hi) / 2;
+    const len = Math.hypot(1, slope(u));
+    centre = [u - (r * slope(u)) / len, z(u) + r / len];
+    arcStart = Math.atan2(-1, slope(u)); // direction from the centre back to the parabola
+  }
+
+  // Centre line out to the wall: the parabola, then the arc up to the wall.
+  const right: Array<[number, number]> = [];
+  const steps = k > 0 ? SCALLOP_SEGMENTS : 1;
+  for (let i = 0; i <= steps; i++) right.push([(u * i) / steps, z((u * i) / steps)]);
+  if (r > 0) {
+    const arcSteps = Math.max(2, Math.ceil((DIVIDER_SWEEP_SEGMENTS * -arcStart) / (Math.PI / 2)));
+    for (let i = 1; i <= arcSteps; i++) {
+      const a = arcStart * (1 - i / arcSteps);
+      right.push([centre[0] + r * Math.cos(a), centre[1] + r * Math.sin(a)]);
+    }
+  }
+  const left = right.slice(1).reverse().map(([s, y]): [number, number] => [-s, y]);
+  return [...left, ...right];
+}
+
 function buildDividers(
   wasm: ManifoldToplevel,
   spec: BinSpec,
@@ -279,10 +338,12 @@ function buildDividers(
   // corner. Its top instead sweeps up into the wall in a quarter circle, which
   // looks finished, is easier to wipe out, and braces the divider's ends. The
   // sweep stays below the body top so it never reaches into the lip recess.
-  const headroom = bodyTop(spec) - zTop;
-  // The radius is far smaller than half of even a 1x1 bin's inside, so the two ends never meet.
-  const sweepRadius = Math.min(DIVIDER_SWEEP_RADIUS, headroom);
-  const r = sweepRadius >= MIN_DIVIDER_SWEEP ? sweepRadius : 0;
+  // With a scallop the top is first dipped along a parabola, and the sweep
+  // then blends the parabola into the wall.
+  const dividerHeight = zTop - FLOOR_TOP;
+  const scallop = spec.dividerScallop;
+  const wallTop = zTop - (scallop?.startDepthRatio ?? 0) * dividerHeight;
+  const middleTop = zTop - (scallop?.middleDepthRatio ?? 0) * dividerHeight;
 
   /**
    * A divider running along X, centred on the origin: its side view (length
@@ -291,21 +352,11 @@ function buildDividers(
    * walls whatever their shape.
    */
   const wall = (outerHalf: number, innerLength: number): Manifold => {
-    const w = innerLength / 2;
-    // Counter-clockwise outline in (along, up).
-    const outline: Array<[number, number]> = [[-outerHalf, zBottom], [outerHalf, zBottom], [outerHalf, zTop + r]];
-    if (r > 0) {
-      // Right end: down the arc from the wall face to the divider top; left end: back up.
-      for (let i = 0; i <= DIVIDER_SWEEP_SEGMENTS; i++) {
-        const a = (-i / DIVIDER_SWEEP_SEGMENTS) * (Math.PI / 2);
-        outline.push([w - r + r * Math.cos(a), zTop + r + r * Math.sin(a)]);
-      }
-      for (let i = 0; i <= DIVIDER_SWEEP_SEGMENTS; i++) {
-        const a = -Math.PI / 2 - (i / DIVIDER_SWEEP_SEGMENTS) * (Math.PI / 2);
-        outline.push([-w + r + r * Math.cos(a), zTop + r + r * Math.sin(a)]);
-      }
-    }
-    outline.push([-outerHalf, zTop + r]);
+    const top = dividerTopProfile(innerLength / 2, wallTop, middleTop, bodyTop(spec));
+    const end = top[top.length - 1]![1];
+    // Counter-clockwise outline in (along, up): the bottom, up the right
+    // side, back along the top from right to left, and down the left side.
+    const outline: Array<[number, number]> = [[-outerHalf, zBottom], [outerHalf, zBottom], [outerHalf, end], ...[...top].reverse(), [-outerHalf, top[0]![1]]];
     // Extruded along Z about the origin, then stood up: the outline's "up" becomes Z.
     const flat = keep(Manifold.extrude([outline], t, 0, 0, 1, true));
     return keep(flat.rotate([90, 0, 0]));

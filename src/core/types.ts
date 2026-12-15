@@ -19,6 +19,8 @@ export interface BinSpec {
   dividersY: number[];
   /** Divider height as a fraction (0..1] of the interior height from floor to body top. */
   dividerHeightRatio: number;
+  /** When present, each divider's top dips along a parabola, deepest in the middle. Absent means flat tops. */
+  dividerScallop?: ScallopSpec;
   /** Display colour in the planner, CSS hex. */
   color: string;
   /**
@@ -27,6 +29,18 @@ export interface BinSpec {
    * planner should treat it; wall and divider fields are unused.
    */
   imported?: ImportedSource;
+}
+
+/**
+ * How far a divider's top is scooped down, as fractions of the divider's
+ * height above the floor (0 = no dip, 0.5 = half the divider cut away).
+ * The dip is a parabola: startDepthRatio where the divider meets a wall,
+ * middleDepthRatio halfway along. The middle is never shallower than the
+ * ends, so the deepest part is where a hand reaches in.
+ */
+export interface ScallopSpec {
+  startDepthRatio: number;
+  middleDepthRatio: number;
 }
 
 export interface ImportedSource {
