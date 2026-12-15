@@ -93,3 +93,8 @@ npm run build      # production build into dist/
 
 - `SPEC.md`: requirements.
 - `test/fixtures/`: models the import tests read.
+
+## License
+
+[MIT](LICENSE). The models in `test/fixtures/` come from third-party downloads
+and are not covered by it.
