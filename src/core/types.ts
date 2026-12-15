@@ -19,6 +19,14 @@ export interface BinSpec {
   dividersY: number[];
   /** Divider height as a fraction (0..1] of the interior height from floor to body top. */
   dividerHeightRatio: number;
+  /**
+   * Thickness of every divider in mm. Absent means the wall thickness, so a
+   * design that never set it keeps following its walls. A thick divider with
+   * curved corners turns the compartments into round or oval holes.
+   */
+  dividerThickness?: number;
+  /** Rounds the corners of every compartment as seen from above. Absent means sharp corners. */
+  compartmentCorners?: CornerSpec;
   /** When present, each divider's top dips along a parabola, deepest in the middle. Absent means flat tops. */
   dividerScallop?: ScallopSpec;
   /** Display colour in the planner, CSS hex. */
@@ -41,6 +49,20 @@ export interface BinSpec {
 export interface ScallopSpec {
   startDepthRatio: number;
   middleDepthRatio: number;
+}
+
+/**
+ * How round the corners of each compartment are, as seen from above. A
+ * ratio is a share of half the compartment's shorter side: 0 is a sharp
+ * corner, 1 a half-circle end. On a square compartment 1 at every corner
+ * makes a round hole; on a long one it makes a stadium. Two kinds of
+ * corner can differ, so a hole can be made oval or egg-shaped.
+ */
+export interface CornerSpec {
+  /** Corners that touch an outer wall of the bin, including where a divider meets the wall. */
+  wallRadiusRatio: number;
+  /** Corners where two dividers cross. */
+  centreRadiusRatio: number;
 }
 
 export interface ImportedSource {

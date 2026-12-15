@@ -12,6 +12,13 @@ describe('geometryKey', () => {
     expect(new Set([geometryKey(flat), geometryKey(scalloped), geometryKey(deeper)]).size).toBe(3);
   });
 
+  it('changes when only the divider width or the corners change', () => {
+    const wide = { ...flat, dividerThickness: 6 };
+    const curved = { ...wide, compartmentCorners: { wallRadiusRatio: 1, centreRadiusRatio: 1 } };
+    const oblong = { ...wide, compartmentCorners: { wallRadiusRatio: 1, centreRadiusRatio: 0 } };
+    expect(new Set([flat, wide, curved, oblong].map(geometryKey)).size).toBe(4);
+  });
+
   it('ignores name and colour', () => {
     expect(geometryKey({ ...flat, name: 'Other', color: '#000000' })).toBe(geometryKey(flat));
   });

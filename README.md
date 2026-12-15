@@ -21,7 +21,9 @@ Runs locally in the browser; nothing is uploaded.
 
 ![Bin designer: a 3x3 organizer with six compartments and its inside and outside measurements](docs/screenshots/bin-designer.png)
 
-Dividers set lower than the walls sweep up into them with a rounded join. Tick **Scoop the divider tops (scallop)** to dip each divider along a smooth curve, deepest in the middle for easy access; set its depth at the walls and in the middle as a percentage of the divider height.
+Dividers set lower than the walls sweep up into them with a rounded join. Tick **Scoop the divider tops (scallop)** to dip each divider along a smooth curve, deepest in the middle for easy access; set its depth at the walls and in the middle as a percentage of the divider height (the depths and the divider height are sliders).
+
+Under **Divider shape**, set the **Divider width** and curve the compartment corners, one curve at the outer walls and one where dividers cross. Equal curves on square compartments make round holes; different curves make oval ones. For tubes, enter the diameter and clearance under **Round holes for tubes** and press **Make round holes**; it sets the dividers, their width and the curves in one step.
 
 ## Install
 

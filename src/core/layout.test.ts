@@ -16,6 +16,32 @@ function project(placements: Placement[]): Project {
   return { ...newProject(), bins: [lipped, plain, small, long], placements };
 }
 
+describe('divider width in the inside sizes', () => {
+  it('measures compartments between dividers of their own thickness, and falls back to the wall', () => {
+    const bin = newBin('a', { widthUnits: 2, depthUnits: 1, dividersX: [0.5] });
+    expect(interiorSize(bin).columns).toEqual([[0, 40.55 - 0.6], [40.55 + 0.6, 81.1]]);
+    const wide = interiorSize({ ...bin, dividerThickness: 6 });
+    expect(wide.columns[0]![1]).toBeCloseTo(40.55 - 3, 9);
+    expect(wide.columns[1]![0]).toBeCloseTo(40.55 + 3, 9);
+  });
+
+  it('reports the widest tube each compartment takes, less the lip overhang on sides that touch a wall', () => {
+    const round = { widthUnits: 1, depthUnits: 1, heightUnits: 3, dividersX: [0.5], dividersY: [0.5], dividerThickness: 5 };
+    const open = interiorSize(newBin('a', { ...round, stackingLip: false })).holes;
+    expect(open).toHaveLength(4);
+    for (const h of open) expect(h).toEqual({ width: expect.closeTo(17.05, 9), depth: expect.closeTo(17.05, 9), fitsTube: expect.closeTo(17.05, 9) });
+    // The lip is 2.6 mm thick at its base against a 1.2 mm wall: it overhangs by 1.4 mm.
+    for (const h of interiorSize(newBin('a', { ...round, stackingLip: true })).holes) expect(h.fitsTube).toBeCloseTo(17.05 - 1.4, 9);
+  });
+
+  it('gives a bin without dividers one hole the size of its inside', () => {
+    const holes = interiorSize(newBin('a', { widthUnits: 2, depthUnits: 1, stackingLip: false })).holes;
+    expect(holes).toHaveLength(1);
+    expect(holes[0]!.width).toBeCloseTo(81.1, 9);
+    expect(holes[0]!.fitsTube).toBeCloseTo(39.1, 9);
+  });
+});
+
 describe('spaceGrid', () => {
   it('fits an 18 x 6 grid in the vanity with the spare depth at the back', () => {
     const g = spaceGrid(VANITY_SPACE);

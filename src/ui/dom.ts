@@ -94,6 +94,43 @@ export function numberField(
   };
 }
 
+export interface SliderField {
+  el: HTMLElement;
+  input: HTMLInputElement;
+  slider: HTMLInputElement;
+  /** Shows the stored value in both the number box and the slider. */
+  set(v: number): void;
+}
+
+/**
+ * A number field with a slider under it, for values that are easier to judge
+ * by dragging. Dragging reports every step, so the preview follows. `clamp`
+ * pulls a dragged value into its allowed range (typed values use `check`,
+ * which flags them instead).
+ */
+export function sliderField(
+  label: string,
+  opts: { min: number; max: number; step: number; unit?: string; check?: (v: number) => boolean; clamp?: (v: number) => number },
+  onValid: (v: number) => void,
+): SliderField {
+  const number = numberField(label, opts, onValid);
+  const slider = h('input', { type: 'range', class: 'slider', min: opts.min, max: opts.max, step: opts.step, 'aria-label': label });
+  slider.addEventListener('input', () => {
+    const v = opts.clamp ? opts.clamp(Number(slider.value)) : Number(slider.value);
+    slider.value = String(v);
+    onValid(v);
+  });
+  return {
+    el: h('div', { class: 'slider-field' }, number.el, slider),
+    input: number.input,
+    slider,
+    set(v) {
+      number.set(v);
+      slider.value = String(v);
+    },
+  };
+}
+
 export function sanitizeFilename(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
   return cleaned || 'bin';

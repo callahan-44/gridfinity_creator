@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { buildBinMesh } from '../core/geometry';
 import { newBin } from '../core/defaults';
+import { roundHolePreset } from '../core/presets';
 import { interiorSize, placementsLostWithBin } from '../core/layout';
-import { BIN_CLEARANCE, GRID_PITCH, LIP_HEIGHT, MAX_SCALLOP_DEPTH_RATIO, MAX_WALL_THICKNESS, MIN_HEIGHT_UNITS, MIN_WALL_THICKNESS, UNIT_HEIGHT } from '../core/constants';
+import { BIN_CLEARANCE, GRID_PITCH, LIP_HEIGHT, MAX_DIVIDER_THICKNESS, MAX_SCALLOP_DEPTH_RATIO, MAX_WALL_THICKNESS, MIN_DIVIDER_THICKNESS, MIN_HEIGHT_UNITS, MIN_WALL_THICKNESS, UNIT_HEIGHT } from '../core/constants';
 import type { BinSpec } from '../core/types';
-import { clear, h, numberField, setChecked, setValue, type NumberField } from './dom';
+import { clear, h, numberField, setChecked, setValue, sliderField, type NumberField } from './dom';
 import { exportBin } from './exporter';
 import { importButton } from './importer';
-import { confirmDialog } from './feedback';
+import { confirmDialog, toast } from './feedback';
 import { buildDimensions, disposeDimensions } from './dimensions';
 import { geometryKey } from './meshcache';
 import { edit, getProject, subscribe } from './store';
@@ -93,7 +94,7 @@ export function createDesigner(root: HTMLElement): { setActive(active: boolean):
   const rows = numberField('Rows', { min: 1, max: 20, step: 1, integer: true }, (v) => change('rows', (b) => (b.dividersY = equalSplit(v))));
   const divX = h('div', { class: 'dividers' });
   const divY = h('div', { class: 'dividers' });
-  const divH = numberField('Divider height', { min: 10, max: 100, step: 1, unit: '% of interior' }, (v) => change('divh', (b) => (b.dividerHeightRatio = v / 100)));
+  const divH = sliderField('Divider height', { min: 10, max: 100, step: 1, unit: '% of interior' }, (v) => change('divh', (b) => (b.dividerHeightRatio = v / 100)));
   // Both depths are % of the divider's height. The middle is never shallower than the
   // walls. A value that would break that is flagged and ignored, like the divider
   // positions: rewriting the other field on every keystroke would wreck it while
@@ -104,16 +105,73 @@ export function createDesigner(root: HTMLElement): { setActive(active: boolean):
     if (scallopOn.checked) b.dividerScallop = { startDepthRatio: 0.1, middleDepthRatio: 0.4 };
     else delete b.dividerScallop;
   }, false) });
-  const scallopStart = numberField('Depth at the walls',
-    { min: 0, max: scallopMax, step: 1, unit: '% of divider', check: (v) => v <= (current()?.dividerScallop?.middleDepthRatio ?? 1) * 100 + EPS },
+  const scallopStart = sliderField('Depth at the walls',
+    { min: 0, max: scallopMax, step: 1, unit: '% of divider', clamp: (v) => Math.min(v, (current()?.dividerScallop?.middleDepthRatio ?? 1) * 100), check: (v) => v <= (current()?.dividerScallop?.middleDepthRatio ?? 1) * 100 + EPS },
     (v) => change('scallopStart', (b) => { if (b.dividerScallop) b.dividerScallop.startDepthRatio = v / 100; }));
-  const scallopMiddle = numberField('Depth in the middle',
-    { min: 0, max: scallopMax, step: 1, unit: '% of divider', check: (v) => v >= (current()?.dividerScallop?.startDepthRatio ?? 0) * 100 - EPS },
+  const scallopMiddle = sliderField('Depth in the middle',
+    { min: 0, max: scallopMax, step: 1, unit: '% of divider', clamp: (v) => Math.max(v, (current()?.dividerScallop?.startDepthRatio ?? 0) * 100), check: (v) => v >= (current()?.dividerScallop?.startDepthRatio ?? 0) * 100 - EPS },
     (v) => change('scallopMiddle', (b) => { if (b.dividerScallop) b.dividerScallop.middleDepthRatio = v / 100; }));
   const scallopFields = h('div', {},
-    h('div', { class: 'grid2' }, scallopStart.el, scallopMiddle.el),
+    scallopStart.el, scallopMiddle.el,
     h('p', { class: 'hint-text' }, 'Each divider top dips along a smooth curve, deepest in the middle where a hand reaches in, and curves up into the walls. The middle cannot be shallower than the walls: if a box turns red, change the other depth first.'));
   const scallopBlock = h('div', {}, h('label', { class: 'check' }, scallopOn, ' Scoop the divider tops (scallop)'), scallopFields);
+
+  // ---- divider width and rounded compartments ----
+  // Widening the dividers for the first time also rounds the compartments, since a
+  // thick divider with square holes is rarely what is wanted (a tube needs a round hole).
+  // Once the width has been set, un-ticking the rounding sticks.
+  const dividerWidth = sliderField('Divider width', { min: MIN_DIVIDER_THICKNESS, max: MAX_DIVIDER_THICKNESS, step: 0.1, unit: 'mm' }, (v) => change('dividerWidth', (b) => {
+    if (b.dividerThickness === undefined && !b.compartmentCorners && v > b.wallThickness) b.compartmentCorners = { wallRadiusRatio: 1, centreRadiusRatio: 1 };
+    b.dividerThickness = v;
+  }));
+  const matchWalls = h('button', { title: 'Make the dividers as thick as the walls, and keep them that way', onClick: () => change('dividerWidth', (b) => { delete b.dividerThickness; }, false) }, 'Match walls');
+  const cornersOn = h('input', { type: 'checkbox', onChange: () => change('corners', (b) => {
+    if (cornersOn.checked) b.compartmentCorners = { wallRadiusRatio: 1, centreRadiusRatio: 1 };
+    else delete b.compartmentCorners;
+  }, false) });
+  const curveWalls = sliderField('Curve at the outer walls', { min: 0, max: 100, step: 1, unit: '%' }, (v) => change('curveWalls', (b) => {
+    if (b.compartmentCorners) b.compartmentCorners.wallRadiusRatio = v / 100;
+  }));
+  const curveCentre = sliderField('Curve where dividers cross', { min: 0, max: 100, step: 1, unit: '%' }, (v) => change('curveCentre', (b) => {
+    if (b.compartmentCorners) b.compartmentCorners.centreRadiusRatio = v / 100;
+  }));
+  const curveFields = h('div', {}, curveWalls.el, curveCentre.el,
+    h('p', { class: 'hint-text' }, '100% rounds a corner into a half-circle, so equal curves on square compartments make round holes. Different curves make oval or egg-shaped holes; with unequal dividers each compartment is rounded to its own size.'));
+  const shapeBlock = h('div', {},
+    h('h3', {}, 'Divider shape'),
+    dividerWidth.el,
+    h('div', { class: 'row' }, matchWalls, h('span', { class: 'hint-text' }, 'Thicker dividers use more plastic.')),
+    h('label', { class: 'check' }, cornersOn, ' Curve the compartment corners'),
+    curveFields);
+
+  // One click for the common case: round holes for tubes (lipstick, pens, brushes).
+  let tubeMm = 21;
+  let clearanceMm = 0.5;
+  const tube = numberField('Tube diameter', { min: 3, max: 80, step: 0.5, unit: 'mm' }, (v) => { tubeMm = v; });
+  const clearance = numberField('Clearance', { min: 0, max: 5, step: 0.1, unit: 'mm' }, (v) => { clearanceMm = v; });
+  tube.set(tubeMm);
+  clearance.set(clearanceMm);
+  const applyHoles = h('button', { title: 'Sets the dividers, their width and the curves so each hole is the tube plus the clearance', onClick: () => {
+    const b = current();
+    if (!b) return;
+    const made = roundHolePreset(b, tubeMm, clearanceMm);
+    if ('error' in made) {
+      toast(made.error, 'error');
+      return;
+    }
+    change('holes', (x) => {
+      x.dividersX = made.dividersX;
+      x.dividersY = made.dividersY;
+      x.dividerThickness = made.dividerThickness;
+      x.compartmentCorners = made.compartmentCorners;
+    }, false);
+    toast(`Made ${made.dividersX.length + 1} x ${made.dividersY.length + 1} holes of ${made.holeWidth.toFixed(1)} x ${made.holeDepth.toFixed(1)} mm.`);
+  } }, 'Make round holes');
+  const holesBlock = h('div', {},
+    h('div', { class: 'sub' }, 'Round holes for tubes'),
+    h('div', { class: 'grid2' }, tube.el, clearance.el),
+    h('div', { class: 'row' }, applyHoles, h('span', { class: 'hint-text' }, 'Replaces the dividers and curves.')));
+
   const facts = h('p', { class: 'facts' });
 
   // A number field restores its remembered value when focus leaves, so the
@@ -146,7 +204,7 @@ export function createDesigner(root: HTMLElement): { setActive(active: boolean):
     h('div', { class: 'grid2' }, cols.el, rows.el),
     h('div', { class: 'sub' }, 'Column dividers, % across the width'), divX,
     h('div', { class: 'sub' }, 'Row dividers, % along the depth'), divY,
-    divH.el, scallopBlock);
+    holesBlock, divH.el, shapeBlock, scallopBlock);
 
   const exportRow = h('div', { class: 'row' },
     h('button', { class: 'primary', onClick: () => { const b = current(); if (b) void exportBin(b, '3mf'); } }, 'Export 3MF'),
@@ -203,9 +261,14 @@ export function createDesigner(root: HTMLElement): { setActive(active: boolean):
     view.requestRender();
   }
 
+  // At most one rebuild every 150 ms, always of the latest design. Waiting for
+  // the edits to stop would show nothing until a slider drag ended.
   function schedulePreview() {
-    clearTimeout(buildTimer);
-    buildTimer = window.setTimeout(() => void rebuildPreview(), 100);
+    if (buildTimer) return;
+    buildTimer = window.setTimeout(() => {
+      buildTimer = 0;
+      void rebuildPreview();
+    }, 150);
   }
 
   async function rebuildPreview() {
@@ -285,6 +348,20 @@ export function createDesigner(root: HTMLElement): { setActive(active: boolean):
     syncDividers(divX, b.dividersX, 'dividersX');
     syncDividers(divY, b.dividersY, 'dividersY');
     divH.set(b.dividerHeightRatio * 100);
+    const hasDividers = b.dividersX.length + b.dividersY.length > 0;
+    dividerWidth.set(b.dividerThickness ?? b.wallThickness);
+    matchWalls.disabled = b.dividerThickness === undefined;
+    setChecked(cornersOn, !!b.compartmentCorners);
+    curveFields.hidden = !b.compartmentCorners;
+    if (b.compartmentCorners) {
+      curveWalls.set(b.compartmentCorners.wallRadiusRatio * 100);
+      curveCentre.set(b.compartmentCorners.centreRadiusRatio * 100);
+    }
+    // Corners where dividers cross only exist when there are dividers both ways.
+    const crossing = b.dividersX.length > 0 && b.dividersY.length > 0;
+    curveCentre.input.disabled = curveCentre.slider.disabled = !crossing;
+    curveCentre.el.title = crossing ? '' : 'Needs dividers in both directions';
+    shapeBlock.hidden = !hasDividers;
     setChecked(scallopOn, !!b.dividerScallop);
     scallopFields.hidden = !b.dividerScallop;
     scallopBlock.hidden = b.dividersX.length + b.dividersY.length === 0;
@@ -321,6 +398,12 @@ export function createDesigner(root: HTMLElement): { setActive(active: boolean):
         const sizes = list.map(([start, end]) => mm(end - start));
         return sizes.every((s) => s === sizes[0]) ? `${sizes.length} x ${sizes[0]} mm` : `${sizes.join(', ')} mm`;
       };
+      if (b.dividersX.length + b.dividersY.length > 0) {
+        const sizes = new Set(inside.holes.map((x) => `${mm(x.width)} x ${mm(x.depth)}`));
+        const tubeMax = Math.min(...inside.holes.map((x) => x.fitsTube));
+        lines.push(`${inside.holes.length} compartments${sizes.size === 1 ? `, each ${[...sizes][0]} mm` : ''}; the smallest takes a tube up to ${mm(tubeMax)} mm.`);
+        if (inside.holes.some((x) => Math.min(x.width, x.depth) < 5)) lines.push('Some compartments are under 5 mm wide: dividers that close together merge.');
+      }
       if (b.dividersX.length > 0) lines.push(`Compartments along the length: ${spans(inside.columns)}.`);
       if (b.dividersY.length > 0) lines.push(`Compartments along the width: ${spans(inside.rows)}.`);
       facts.replaceChildren(...lines.map((line) => h('div', {}, line)));

@@ -1,7 +1,7 @@
 import { DEFAULT_BASEPLATE, MIN_BED_MM } from './baseplate';
-import { MAX_SCALLOP_DEPTH_RATIO, MAX_WALL_THICKNESS, MIN_HEIGHT_UNITS, MIN_WALL_THICKNESS } from './constants';
+import { MAX_DIVIDER_THICKNESS, MAX_SCALLOP_DEPTH_RATIO, MAX_WALL_THICKNESS, MIN_DIVIDER_THICKNESS, MIN_HEIGHT_UNITS, MIN_WALL_THICKNESS } from './constants';
 import { decodeMesh, encodeMesh, type EncodedMesh } from './import';
-import type { Align, BaseplateSpec, BinSpec, ScallopSpec, ImportedSource, MeshData, Placement, Project, SpaceSpec } from './types';
+import type { Align, BaseplateSpec, BinSpec, CornerSpec, ScallopSpec, ImportedSource, MeshData, Placement, Project, SpaceSpec } from './types';
 
 /**
  * Project text. Pass the meshes of imported designs to make a file that can
@@ -104,6 +104,11 @@ function parseScallop(v: unknown, path: string): ScallopSpec {
   return { startDepthRatio, middleDepthRatio };
 }
 
+function parseCorners(v: unknown, path: string): CornerSpec {
+  const o = obj(v, path);
+  return { wallRadiusRatio: num(o, 'wallRadiusRatio', path, 0, 1), centreRadiusRatio: num(o, 'centreRadiusRatio', path, 0, 1) };
+}
+
 function parseBin(v: unknown, i: number): BinSpec {
   const path = `bins[${i}]`;
   const o = obj(v, path);
@@ -121,7 +126,10 @@ function parseBin(v: unknown, i: number): BinSpec {
     dividersX: dividers(o, 'dividersX', path),
     dividersY: dividers(o, 'dividersY', path),
     dividerHeightRatio: num(o, 'dividerHeightRatio', path, 0, 1, true),
-    // Files saved before scallops existed have no such entry, which means flat tops.
+    // Files saved before these options existed have no such entries: dividers as thick as the walls, sharp corners.
+    ...(o.dividerThickness === undefined ? {} : { dividerThickness: num(o, 'dividerThickness', path, MIN_DIVIDER_THICKNESS, MAX_DIVIDER_THICKNESS) }),
+    ...(o.compartmentCorners === undefined ? {} : { compartmentCorners: parseCorners(o.compartmentCorners, `${path}.compartmentCorners`) }),
+    // Likewise no scallop entry means flat tops.
     ...(o.dividerScallop === undefined ? {} : { dividerScallop: parseScallop(o.dividerScallop, `${path}.dividerScallop`) }),
     color,
     ...(imported ? { imported } : {}),

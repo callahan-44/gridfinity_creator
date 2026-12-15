@@ -95,8 +95,14 @@ export function buildDimensions(bin: BinSpec): THREE.Group {
       group.add(sprite);
     };
     const [ix, iy] = [inside.width / 2, inside.depth / 2];
-    for (const [start, end] of inside.columns) span([-ix + start, iy, z], [-ix + end, iy, z], mm(end - start));
-    for (const [start, end] of inside.rows) span([-ix, -iy + start, z], [-ix, -iy + end, z], mm(end - start));
+    // Rounded corners fill the angle where a divider meets the wall, so there
+    // the lines run through the middle of the compartments, where the spans are true.
+    const curved = bin.compartmentCorners !== undefined && (bin.compartmentCorners.wallRadiusRatio > 0 || bin.compartmentCorners.centreRadiusRatio > 0);
+    const [backRow, firstColumn] = [inside.rows[inside.rows.length - 1]!, inside.columns[0]!];
+    const lineY = curved ? -iy + (backRow[0] + backRow[1]) / 2 : iy;
+    const lineX = curved ? -ix + (firstColumn[0] + firstColumn[1]) / 2 : -ix;
+    for (const [start, end] of inside.columns) span([-ix + start, lineY, z], [-ix + end, lineY, z], mm(end - start));
+    for (const [start, end] of inside.rows) span([lineX, -iy + start, z], [lineX, -iy + end, z], mm(end - start));
     measure([-x, -y, FLOOR_TOP], [-x, -y, FLOOR_TOP + inside.heightToTop], [0, -GAP, 0], `${mm(inside.heightToTop)} inside`, INSIDE);
     if (inside.heightIfStacked !== undefined) {
       measure([-x, -y, FLOOR_TOP], [-x, -y, FLOOR_TOP + inside.heightIfStacked], [0, -GAP * 2.4, 0], `${mm(inside.heightIfStacked)} stacked`, INSIDE);

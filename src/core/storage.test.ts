@@ -81,6 +81,29 @@ describe('storage', () => {
     expect(() => parseProject(scallop(5))).toThrow(/dividerScallop must be an object/);
   });
 
+  it('round-trips divider width and corners, and leaves them absent in files that never set them', () => {
+    const text = mutate((r) => {
+      r.bins[0].dividerThickness = 6.5;
+      r.bins[0].compartmentCorners = { wallRadiusRatio: 1, centreRadiusRatio: 0.4 };
+    });
+    const bin = parseProject(text).bins[0]!;
+    expect(bin.dividerThickness).toBe(6.5);
+    expect(bin.compartmentCorners).toEqual({ wallRadiusRatio: 1, centreRadiusRatio: 0.4 });
+    const old = parseProject(mutate(() => {})).bins[0]!;
+    expect('dividerThickness' in old).toBe(false);
+    expect('compartmentCorners' in old).toBe(false);
+  });
+
+  it('checks divider width and corner ratios', () => {
+    const set = (key: string, v: unknown) => mutate((r) => (r.bins[0][key] = v));
+    expect(() => parseProject(set('dividerThickness', 0.5))).toThrow(/bins\[0\]\.dividerThickness/);
+    expect(() => parseProject(set('dividerThickness', 25))).toThrow(/bins\[0\]\.dividerThickness/);
+    expect(() => parseProject(set('compartmentCorners', { wallRadiusRatio: -0.1, centreRadiusRatio: 0 }))).toThrow(/compartmentCorners\.wallRadiusRatio/);
+    expect(() => parseProject(set('compartmentCorners', { wallRadiusRatio: 0, centreRadiusRatio: 1.1 }))).toThrow(/compartmentCorners\.centreRadiusRatio/);
+    expect(() => parseProject(set('compartmentCorners', { wallRadiusRatio: 0 }))).toThrow(/compartmentCorners\.centreRadiusRatio/);
+    expect(() => parseProject(set('compartmentCorners', 'round'))).toThrow(/compartmentCorners must be an object/);
+  });
+
   it('rejects duplicate ids', () => {
     expect(() => parseProject(mutate((r) => (r.bins[1].id = 'a')))).toThrow(/bins\[1\]\.id/);
   });

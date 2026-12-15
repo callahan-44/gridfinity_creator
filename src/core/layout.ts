@@ -1,3 +1,4 @@
+import { compartmentRects, dividerThicknessOf } from './compartments';
 import { BIN_CLEARANCE, FLOOR_TOP, GRID_PITCH, LIP_HEIGHT, SOCKET_CHAMFER_BOTTOM, SOCKET_CHAMFER_TOP, UNIT_HEIGHT } from './constants';
 import type { Align, BinSpec, Placement, Project, SpaceSpec } from './types';
 
@@ -99,9 +100,17 @@ export interface InteriorSize {
    */
   columns: [number, number][];
   rows: [number, number][];
+  /**
+   * Each compartment seen from above, front left first: its clear width and
+   * depth, and the widest round object (a tube) that can be lowered in and
+   * stands in it. Rounding the corners never shrinks that: the largest
+   * circle in a rounded rectangle is as wide as its shorter side. Under a
+   * lip the rim overhangs the wall, so a side that touches a wall loses that.
+   */
+  holes: { width: number; depth: number; fitsTube: number }[];
 }
 
-/** Splits an inside length at its dividers, which are centred on their fraction and as thick as the walls. */
+/** Splits an inside length at its dividers, which are centred on their fraction and have the given thickness. */
 function compartmentSpans(length: number, fractions: readonly number[], thickness: number): [number, number][] {
   const spans: [number, number][] = [];
   let start = 0;
@@ -123,11 +132,21 @@ export function interiorSize(bin: BinSpec): InteriorSize {
   const body = bin.heightUnits * UNIT_HEIGHT - FLOOR_TOP;
   const width = outerW - 2 * bin.wallThickness;
   const depth = outerD - 2 * bin.wallThickness;
+  const divider = dividerThicknessOf(bin);
+  // How far the lip reaches in past the wall.
+  const overhang = rim - bin.wallThickness;
   return {
     width,
     depth,
-    columns: compartmentSpans(width, bin.dividersX, bin.wallThickness),
-    rows: compartmentSpans(depth, bin.dividersY, bin.wallThickness),
+    columns: compartmentSpans(width, bin.dividersX, divider),
+    rows: compartmentSpans(depth, bin.dividersY, divider),
+    holes: compartmentRects(bin).map((r) => {
+      const w = r.x1 - r.x0;
+      const d = r.y1 - r.y0;
+      const across = w - overhang * (Number(r.wallLeft) + Number(r.wallRight));
+      const along = d - overhang * (Number(r.wallFront) + Number(r.wallBack));
+      return { width: w, depth: d, fitsTube: Math.max(0, Math.min(across, along)) };
+    }),
     openingWidth: outerW - 2 * rim,
     openingDepth: outerD - 2 * rim,
     heightToTop: body + (bin.stackingLip ? LIP_HEIGHT : 0),

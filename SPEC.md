@@ -18,8 +18,18 @@ and shows how they fit and stack in a configured space such as the vanity drawer
    top along a parabola, deepest in the middle: its depth at the walls and in
    the middle are set as a percentage of the divider's height (up to 90%, the
    middle never shallower than the walls), and the rounded join blends the
-   curve into the wall. *As built. Not built: rounded divider top edges, and
-   fillets where dividers cross or meet the floor.*
+   curve into the wall. Divider width is set on its own (0.8 to 20 mm; unset
+   means the wall thickness). The compartments can have rounded corners as
+   seen from above: one curve for corners at the outer walls and another where
+   dividers cross, each from 0% (sharp) to 100% (half-circle) of half the
+   compartment's shorter side. Equal curves on square compartments make round
+   holes (for tubes such as lipstick); different curves make oval holes. Depths,
+   divider height, width and curves are sliders. A preset sizes the dividers
+   so each hole is a tube diameter plus a clearance. The inside readout gives
+   each compartment's size and the largest tube it takes. *As built. Not built:
+   a hole-diameter mode independent of the compartment grid, per-divider width
+   or curve overrides, finger scoops in the walls, labels, rounded divider top
+   edges, and fillets where dividers meet the floor.*
 4. **Export** each bin as 3MF and STL for Bambu Studio. *As built.*
 5. **Space planner.** A space is width x depth x height in mm plus the seat
    height (how far above the floor a seated bin's feet sit). The app derives

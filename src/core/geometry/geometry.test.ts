@@ -483,6 +483,131 @@ describe('dividers', () => {
   });
 });
 
+describe('divider width and rounded compartments', () => {
+  const vol = (s: BinSpec) => withSolids((make) => make(s).volume());
+  const sharp: Partial<BinSpec> = { widthUnits: 2, depthUnits: 2, heightUnits: 5, stackingLip: false, dividersX: [0.5], dividersY: [0.5] };
+
+  it('builds exactly as before when no width or corners are set, or they are set to the old values', () => {
+    const old = vol(spec(sharp));
+    expect(vol(spec({ ...sharp, dividerThickness: 1.2 }))).toBeCloseTo(old, 6);
+    expect(vol(spec({ ...sharp, compartmentCorners: { wallRadiusRatio: 0, centreRadiusRatio: 0 } }))).toBeCloseTo(old, 6);
+  });
+
+  it('makes a divider as thick as asked, independent of the wall', () => {
+    const one: Partial<BinSpec> = { widthUnits: 2, depthUnits: 2, heightUnits: 5, stackingLip: false, dividersX: [0.5] };
+    withSolids((make) => {
+      const m = make(spec({ ...one, dividerThickness: 6 }));
+      for (const y of [0, 30, -30]) {
+        expect(inside(m, 20, 2.9, y)).toBe(true);
+        expect(inside(m, 20, -2.9, y)).toBe(true);
+        expect(inside(m, 20, 3.1, y)).toBe(false);
+        expect(inside(m, 20, -3.1, y)).toBe(false);
+      }
+    });
+    // 4.8 mm more divider, 81.1 mm long, from the floor top at 7 mm to 35 mm.
+    const gain = vol(spec({ ...one, dividerThickness: 6 })) - vol(spec(one));
+    expect(gain).toBeGreaterThan(4.8 * 81.1 * 28 * 0.98);
+    expect(gain).toBeLessThan(4.8 * 81.1 * 28 * 1.02);
+  });
+
+  // 1x1 bin, 1.2 mm walls: 39.1 mm inside. Dividers 5 mm thick at the middle leave four
+  // 17.05 mm compartments; fully rounded they are round holes of radius 8.525 centred 11.025 mm out.
+  const round: Partial<BinSpec> = { widthUnits: 1, depthUnits: 1, heightUnits: 3, stackingLip: false, dividersX: [0.5], dividersY: [0.5], dividerThickness: 5 };
+  const fullyRound = { wallRadiusRatio: 1, centreRadiusRatio: 1 };
+
+  it('turns square compartments into round holes', () => {
+    withSolids((make) => {
+      const m = make(spec({ ...round, compartmentCorners: fullyRound }));
+      const c = 11.025;
+      for (const [sx, sy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+        expect(inside(m, 15, sx * c, sy * c), 'hole centre is empty').toBe(false);
+        for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+          const along = (d: number) => [sx * c + (dx * d) / Math.SQRT2, sy * c + (dy * d) / Math.SQRT2] as const;
+          expect(inside(m, 15, ...along(8.3)), `inside the circle toward ${dx},${dy} of hole ${sx},${sy}`).toBe(false);
+          expect(inside(m, 15, ...along(8.8)), `outside the circle toward ${dx},${dy} of hole ${sx},${sy}`).toBe(true);
+        }
+      }
+      expect(m.genus()).toBe(0);
+    });
+  });
+
+  it('adds the four corners of material to the volume', () => {
+    // Each hole loses 4 * (1 - pi/4) * r^2 of corner, over the 14 mm from the floor top to the body top.
+    // Some of that is already inside the cavity's own rounded bin corners, so allow for it.
+    const r = 8.525;
+    const gain = vol(spec({ ...round, compartmentCorners: fullyRound })) - vol(spec(round));
+    const corners = 4 * (4 - Math.PI) * r * r * 14;
+    expect(gain).toBeGreaterThan(corners * 0.93);
+    expect(gain).toBeLessThan(corners * 1.02);
+  });
+
+  it('makes oblong holes when the corners at the walls and where dividers cross differ', () => {
+    withSolids((make) => {
+      const m = make(spec({ ...round, compartmentCorners: { wallRadiusRatio: 1, centreRadiusRatio: 0 } }));
+      // The crossing corner of the hole in the back right stays sharp; the corner at the bin's own corner is rounded.
+      expect(inside(m, 15, 2.5 + 0.21, 2.5 + 0.21)).toBe(false);
+      expect(inside(m, 15, 19.55 - 0.21, 19.55 - 0.21)).toBe(true);
+      expect(inside(m, 15, 2.5 + 0.21, 19.55 - 0.21), 'corner at the wall beside the divider').toBe(true);
+    });
+  });
+
+  it('rounds corners at a lowered divider height, cut to that height', () => {
+    withSolids((make) => {
+      const m = make(spec({ ...round, dividerHeightRatio: 0.5, compartmentCorners: fullyRound }));
+      expect(inside(m, 13.9, 4.8, 4.8)).toBe(true); // the corner fill where dividers cross, at the 14 mm divider top
+      expect(inside(m, 14.1, 4.8, 4.8)).toBe(false);
+      expect(inside(m, 13.9, 0, 0)).toBe(true);
+      expect(inside(m, 14.1, 0, 0)).toBe(false);
+    });
+  });
+
+  it('stays below the body top under a lip, so another bin still stacks', () => {
+    const lipped = spec({ ...round, stackingLip: true, compartmentCorners: fullyRound });
+    withSolids((make, keep) => {
+      const m = make(lipped);
+      expect(inside(m, 20.9, 4.8, 4.8)).toBe(true);
+      expect(inside(m, 21.05, 4.8, 4.8)).toBe(false);
+      expect(inside(m, 21.05, 17.25, 17.25)).toBe(false);
+      const above = keep(make(lipped).translate(0, 0, 21));
+      expect(keep(m.intersect(above)).volume()).toBeLessThan(1);
+    });
+  });
+
+  const valid: Array<[string, Partial<BinSpec>]> = [
+    ['thickest dividers beside the walls', { widthUnits: 2, depthUnits: 2, heightUnits: 5, dividerThickness: 20, dividersX: [0.02, 0.98], dividersY: [0.5], compartmentCorners: fullyRound }],
+    ['dividers so close they merge', { widthUnits: 2, depthUnits: 2, heightUnits: 5, dividerThickness: 10, dividersX: [0.45, 0.55], dividersY: [0.5], compartmentCorners: fullyRound }],
+    ['long compartments (stadium holes)', { widthUnits: 3, depthUnits: 1, heightUnits: 4, dividerThickness: 4, dividersX: [1 / 3, 2 / 3], compartmentCorners: fullyRound }],
+    ['thinnest walls and dividers', { widthUnits: 2, depthUnits: 2, heightUnits: 4, wallThickness: 0.8, dividerThickness: 0.8, dividersX: [0.5], dividersY: [0.5], compartmentCorners: { wallRadiusRatio: 0.5, centreRadiusRatio: 0.5 } }],
+    ['deepest scallop', { widthUnits: 2, depthUnits: 2, heightUnits: 5, dividerThickness: 3, dividersX: [0.5], dividersY: [0.5], dividerScallop: { startDepthRatio: 0.9, middleDepthRatio: 0.9 }, compartmentCorners: fullyRound }],
+    ['lowest dividers', { widthUnits: 2, depthUnits: 2, heightUnits: 5, dividerThickness: 6, dividerHeightRatio: 0.1, dividersX: [0.5], dividersY: [0.5], compartmentCorners: fullyRound }],
+    ['uneven dividers, different curves, lowered, scalloped, lipped', { widthUnits: 3, depthUnits: 2, heightUnits: 6, wallThickness: 2.6, dividerThickness: 4, dividerHeightRatio: 0.8, dividersX: [0.1, 0.35, 0.9], dividersY: [0.2], dividerScallop: { startDepthRatio: 0.1, middleDepthRatio: 0.6 }, compartmentCorners: { wallRadiusRatio: 0.7, centreRadiusRatio: 0.3 } }],
+  ];
+  for (const [label, o] of valid) {
+    it(`builds a closed manifold that still takes a stacked bin: ${label}`, async () => {
+      const mesh = await buildBinMesh(spec(o));
+      expect(edgeProblems(mesh)).toBe(0);
+      expect(signedVolume(mesh)).toBeGreaterThan(0);
+      withSolids((make, keep) => {
+        const m = make(spec(o));
+        expect(m.genus()).toBe(0);
+        const above = keep(make(spec(o)).translate(0, 0, (o.heightUnits ?? 5) * UNIT_HEIGHT));
+        expect(keep(m.intersect(above)).volume()).toBeLessThan(1);
+      });
+    });
+  }
+
+  it('rebuilds a lipped 2x2x5U bin with thick dividers and round corners quickly', async () => {
+    const s = spec({ widthUnits: 2, depthUnits: 2, heightUnits: 5, dividerThickness: 6, dividersX: [1 / 3, 2 / 3], dividersY: [1 / 3, 2 / 3], compartmentCorners: fullyRound });
+    await buildBinMesh(s);
+    const runs = 10;
+    const t0 = performance.now();
+    for (let i = 0; i < runs; i++) await buildBinMesh(s);
+    const ms = (performance.now() - t0) / runs;
+    console.log(`2x2x5U lipped bin with round holes: ${ms.toFixed(1)} ms per build`);
+    expect(ms).toBeLessThan(100);
+  });
+});
+
 describe('file export', () => {
   const s = spec({ widthUnits: 1, depthUnits: 2, heightUnits: 4, name: 'Export & test <1x2>' });
 
@@ -522,6 +647,10 @@ describe('input validation', () => {
     ['NaN wall', { wallThickness: NaN }, /wallThickness/],
     ['divider at 0', { dividersX: [0] }, /dividersX/],
     ['divider at 1', { dividersY: [1] }, /dividersY/],
+    ['divider thinner than two lines', { dividerThickness: 0.5 }, /dividerThickness/],
+    ['divider thicker than 20 mm', { dividerThickness: 25 }, /dividerThickness/],
+    ['corner ratio below 0', { compartmentCorners: { wallRadiusRatio: -0.1, centreRadiusRatio: 0 } }, /wallRadiusRatio/],
+    ['corner ratio above 1', { compartmentCorners: { wallRadiusRatio: 0, centreRadiusRatio: 1.5 } }, /centreRadiusRatio/],
     ['scallop deeper than 90%', { dividerScallop: { startDepthRatio: 0, middleDepthRatio: 0.95 } }, /dividerScallop/],
     ['scallop deepest at the walls', { dividerScallop: { startDepthRatio: 0.5, middleDepthRatio: 0.2 } }, /dividerScallop/],
     ['zero divider height', { dividerHeightRatio: 0 }, /dividerHeightRatio/],
@@ -550,8 +679,8 @@ describe('speed', () => {
 
 describe('reported inside sizes', () => {
   it('match where the walls and dividers really are in the mesh', async () => {
-    for (const stackingLip of [true, false]) {
-      const spec = newBin('a', { widthUnits: 3, depthUnits: 2, heightUnits: 4, wallThickness: 1.6, stackingLip, dividersX: [0.3, 0.7], dividersY: [0.5] });
+    for (const [stackingLip, dividerThickness] of [[true, undefined], [false, undefined], [true, 4], [false, 4]] as const) {
+      const spec = newBin('a', { widthUnits: 3, depthUnits: 2, heightUnits: 4, wallThickness: 1.6, stackingLip, dividersX: [0.3, 0.7], dividersY: [0.5], ...(dividerThickness ? { dividerThickness } : {}) });
       const mesh = await buildBinMesh(spec);
       const inside = interiorSize(spec);
       // Every face the size text measures between must be a real vertical

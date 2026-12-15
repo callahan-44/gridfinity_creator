@@ -23,6 +23,7 @@ import {
   SOCKET_VERTICAL,
   UNIT_HEIGHT,
 } from '../constants';
+import { compartmentRects, dividerThicknessOf } from '../compartments';
 import type { BinSpec } from '../types';
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 
@@ -68,6 +69,12 @@ const MIN_DIVIDER_SWEEP = 0.4;
 
 /** Straight segments per sweep. 12 keeps the facets under 0.4 mm long. */
 const DIVIDER_SWEEP_SEGMENTS = 12;
+
+/** A corner rounder than this is left sharp: it would be smaller than a printed line. */
+const MIN_FILLET_RADIUS = 0.4;
+
+/** Furthest a corner arc may sit from the true circle, in mm, which sets how many segments it gets. */
+const FILLET_SAG = 0.03;
 
 /** Overlap used where two solids are unioned or subtracted, to avoid coincident faces. */
 const OVERLAP = 0.01;
@@ -318,6 +325,40 @@ export function dividerTopProfile(half: number, wallTop: number, middleTop: numb
   return [...left, ...right];
 }
 
+/** Counter-clockwise copy of a polygon; the 2D boolean treats clockwise loops as holes. */
+function counterClockwise(points: Array<[number, number]>): Array<[number, number]> {
+  let area = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [x1, y1] = points[i]!;
+    const [x2, y2] = points[(i + 1) % points.length]!;
+    area += x1 * y2 - x2 * y1;
+  }
+  return area < 0 ? [...points].reverse() : points;
+}
+
+/**
+ * The material that rounds one compartment corner, as a polygon: the corner
+ * square minus a quarter circle of radius r. (cx, cy) is the corner and
+ * (ux, uy), each 1 or -1, point from it into the compartment. The polygon
+ * reaches 0.05 mm past the two faces into the wall or divider, so it
+ * fuses with them instead of touching along a shared edge.
+ */
+function cornerFillet(cx: number, cy: number, ux: number, uy: number, r: number): Array<[number, number]> {
+  const e = 0.05;
+  const segments = Math.min(24, Math.max(6, Math.ceil(Math.PI / 2 / (2 * Math.acos(1 - FILLET_SAG / r)))));
+  const [ox, oy] = [cx + ux * r, cy + uy * r];
+  const pts: Array<[number, number]> = [
+    [cx - ux * e, cy - uy * e],
+    [cx - ux * e, cy + uy * r],
+  ];
+  for (let i = 0; i <= segments; i++) {
+    const a = (i / segments) * (Math.PI / 2);
+    pts.push([ox - ux * r * Math.cos(a), oy - uy * r * Math.sin(a)]);
+  }
+  pts.push([cx + ux * r, cy - uy * e]);
+  return counterClockwise(pts);
+}
+
 function buildDividers(
   wasm: ManifoldToplevel,
   spec: BinSpec,
@@ -325,9 +366,9 @@ function buildDividers(
   keep: <T extends { delete(): void }>(m: T) => T,
 ): Manifold | undefined {
   if (spec.dividersX.length === 0 && spec.dividersY.length === 0) return undefined;
-  const { Manifold } = wasm;
-  const t = spec.wallThickness;
-  const wallInset = OUTER_INSET + t;
+  const { Manifold, CrossSection } = wasm;
+  const t = dividerThicknessOf(spec);
+  const wallInset = OUTER_INSET + spec.wallThickness;
   const innerW = 2 * (footprint.hx - wallInset);
   const innerD = 2 * (footprint.hy - wallInset);
   // Dividers start below the floor top so they fuse with the floor, and stop
@@ -347,29 +388,94 @@ function buildDividers(
 
   /**
    * A divider running along X, centred on the origin: its side view (length
-   * by height) extruded to the wall thickness. It spans the full footprint
+   * by height) extruded to the given thickness. It spans the full footprint
    * and is clipped to the outer wall by the caller, so it always meets the
    * walls whatever their shape.
    */
-  const wall = (outerHalf: number, innerLength: number): Manifold => {
+  const wall = (outerHalf: number, innerLength: number, thickness: number): Manifold => {
     const top = dividerTopProfile(innerLength / 2, wallTop, middleTop, bodyTop(spec));
     const end = top[top.length - 1]![1];
     // Counter-clockwise outline in (along, up): the bottom, up the right
     // side, back along the top from right to left, and down the left side.
     const outline: Array<[number, number]> = [[-outerHalf, zBottom], [outerHalf, zBottom], [outerHalf, end], ...[...top].reverse(), [-outerHalf, top[0]![1]]];
     // Extruded along Z about the origin, then stood up: the outline's "up" becomes Z.
-    const flat = keep(Manifold.extrude([outline], t, 0, 0, 1, true));
+    const flat = keep(Manifold.extrude([outline], thickness, 0, 0, 1, true));
     return keep(flat.rotate([90, 0, 0]));
   };
 
-  const walls: Manifold[] = [];
+  const corners = spec.compartmentCorners;
+  const rounded = corners !== undefined && (corners.wallRadiusRatio > 0 || corners.centreRadiusRatio > 0);
+
+  if (!rounded) {
+    const walls: Manifold[] = [];
+    for (const f of spec.dividersX) {
+      const x = -innerW / 2 + f * innerW;
+      walls.push(keep(keep(wall(footprint.hy, innerD, t).rotate([0, 0, 90])).translate(x, 0, 0)));
+    }
+    for (const f of spec.dividersY) {
+      const y = -innerD / 2 + f * innerD;
+      walls.push(keep(wall(footprint.hx, innerW, t).translate(0, y, 0)));
+    }
+    return keep(Manifold.union(walls));
+  }
+
+  // Rounded compartments. The dividers and the corner fillets are drawn as
+  // flat shapes seen from above, one set for the dividers running along Y
+  // (at fixed x) and one for those along X, and stood up to full height.
+  // Each set is then cut down to its own top edge, which is the side-view
+  // profile every divider of that direction shares (lowered, scalloped, and
+  // swept into the walls). A fillet beside a wall is cut by the divider it
+  // belongs to; one where two dividers cross, or in a bin corner, takes the
+  // higher of the two, as the crossing of two dividers already did.
+  const { hx, hy } = footprint;
+  const alongY: Array<Array<[number, number]>> = [];
+  const alongX: Array<Array<[number, number]>> = [];
   for (const f of spec.dividersX) {
     const x = -innerW / 2 + f * innerW;
-    walls.push(keep(keep(wall(footprint.hy, innerD).rotate([0, 0, 90])).translate(x, 0, 0)));
+    alongY.push([[x - t / 2, -hy], [x + t / 2, -hy], [x + t / 2, hy], [x - t / 2, hy]]);
   }
   for (const f of spec.dividersY) {
     const y = -innerD / 2 + f * innerD;
-    walls.push(keep(wall(footprint.hx, innerW).translate(0, y, 0)));
+    alongX.push([[-hx, y - t / 2], [hx, y - t / 2], [hx, y + t / 2], [-hx, y + t / 2]]);
   }
-  return keep(Manifold.union(walls));
+  for (const r of compartmentRects(spec)) {
+    const w = r.x1 - r.x0;
+    const d = r.y1 - r.y0;
+    // Dividers set closer than their thickness leave nothing to round.
+    if (w <= 0.01 || d <= 0.01) continue;
+    const half = Math.min(w, d) / 2;
+    const at: Array<[number, number, number, number, boolean, boolean]> = [
+      [r.x0, r.y0, 1, 1, r.wallLeft, r.wallFront],
+      [r.x1, r.y0, -1, 1, r.wallRight, r.wallFront],
+      [r.x0, r.y1, 1, -1, r.wallLeft, r.wallBack],
+      [r.x1, r.y1, -1, -1, r.wallRight, r.wallBack],
+    ];
+    for (const [cx, cy, ux, uy, wallX, wallY] of at) {
+      const ratio = !wallX && !wallY ? corners!.centreRadiusRatio : corners!.wallRadiusRatio;
+      const radius = ratio * half;
+      if (radius < MIN_FILLET_RADIUS) continue;
+      const fillet = cornerFillet(cx, cy, ux, uy, radius);
+      // wallX: the side facing along x is a wall, so a divider meeting it runs along X.
+      if (!wallX && wallY) alongY.push(fillet);
+      else if (wallX && !wallY) alongX.push(fillet);
+      else {
+        alongY.push(fillet);
+        alongX.push(fillet);
+      }
+    }
+  }
+
+  const height = bodyTop(spec) + 1 - zBottom;
+  const solid = (shapes: Array<Array<[number, number]>>, envelope: () => Manifold): Manifold | undefined => {
+    if (shapes.length === 0) return undefined;
+    const flat = keep(new CrossSection(shapes));
+    const column = keep(keep(Manifold.extrude(flat, height)).translate(0, 0, zBottom));
+    return keep(column.intersect(envelope()));
+  };
+  // Envelopes: the side-view profile extended across the whole bin.
+  const parts = [
+    solid(alongY, () => keep(wall(hy, innerD, 2 * hx + 2).rotate([0, 0, 90]))),
+    solid(alongX, () => wall(hx, innerW, 2 * hy + 2)),
+  ].filter((m): m is Manifold => m !== undefined);
+  return keep(Manifold.union(parts));
 }

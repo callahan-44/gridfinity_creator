@@ -1,4 +1,4 @@
-import { MAX_SCALLOP_DEPTH_RATIO, MAX_WALL_THICKNESS, MIN_HEIGHT_UNITS, MIN_WALL_THICKNESS } from '../constants';
+import { MAX_DIVIDER_THICKNESS, MAX_SCALLOP_DEPTH_RATIO, MAX_WALL_THICKNESS, MIN_DIVIDER_THICKNESS, MIN_HEIGHT_UNITS, MIN_WALL_THICKNESS } from '../constants';
 import type { BinSpec } from '../types';
 
 /** Throws an Error naming the bad field if the spec cannot be built. */
@@ -37,6 +37,19 @@ export function validateBinSpec(spec: BinSpec): void {
   const r = spec.dividerHeightRatio;
   if (!Number.isFinite(r) || r <= 0 || r > 1) {
     throw new Error(`${where}: dividerHeightRatio must be greater than 0 and at most 1, got ${r}`);
+  }
+  const dt = spec.dividerThickness;
+  if (dt !== undefined && (!Number.isFinite(dt) || dt < MIN_DIVIDER_THICKNESS || dt > MAX_DIVIDER_THICKNESS)) {
+    throw new Error(`${where}: dividerThickness must be between ${MIN_DIVIDER_THICKNESS} and ${MAX_DIVIDER_THICKNESS} mm, got ${dt}`);
+  }
+  const corners = spec.compartmentCorners;
+  if (corners !== undefined) {
+    for (const key of ['wallRadiusRatio', 'centreRadiusRatio'] as const) {
+      const v = corners[key];
+      if (!Number.isFinite(v) || v < 0 || v > 1) {
+        throw new Error(`${where}: compartmentCorners.${key} must be between 0 and 1, got ${v}`);
+      }
+    }
   }
   const scallop = spec.dividerScallop;
   if (scallop !== undefined) {
